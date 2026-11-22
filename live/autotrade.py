@@ -3322,6 +3322,20 @@ def _tick_body(cfg: Cfg, login, now: int,
     sig_slip = None
     sig_ts = None
     sig_wait = None
+    # 这一轮**结论**（deny / void_slip / open …）的时间戳（2026-11-22）。
+    #
+    # 以前所有结论行都写 `now`＝tick 开始的时刻，而 `signal` 行写的是信号
+    # 创建时刻（`_new_signal` 用真实时钟）。辅助模式下两者之间隔着人点确认
+    # 的等待（最长 90 秒），于是流水里出现「结论行的 ts 比它所结论的信号行
+    # 还早」——实测 54 例 signal→skip、44 例 signal→open，最大差 90 秒。
+    # 文件顺序是对的（结论确实写在后面），但任何按 ts 排序或卡时间窗的
+    # 地方都会把它读反：面板上「已同意，但价已跑了 3.38」会排在它结论的
+    # 那条信号**上面**。
+    #
+    # 非辅助模式没有等待，`done_ts` 就等于 `now`，行为不变。
+    # `_finish(ts=now)` 保持传 tick 起点：心跳、冷却、持仓时长都按 `now` 算，
+    # 这里只改流水行的 ts，不动任何计时口径。
+    done_ts = now
     if cfg.assist:
         sig = _new_signal("entry", cfg, direction=direction, p_up=p_up,
                           prog_dir=prog_dir, agree=agree, act=act,
@@ -3338,6 +3352,10 @@ def _tick_body(cfg: Cfg, login, now: int,
 
         ans = _await_human(cfg, sig, login=login)
         sig_id, sig_ts = sig["id"], sig["ts"]
+        # 人给了结局的这一刻才是「结论发生时刻」，`now` 早就旧了（见上面 done_ts）。
+        # max 一道兜底：系统时钟回拨时也不许比信号本身还早，否则同一处 bug 换个
+        # 触发条件又会回来。+1 是因为 ts 是整数秒，等于（不晚于）信号行仍然算倒序。
+        done_ts = max(int(time.time()), int(sig_ts or 0) + 1)
         sig_wait = round(float(ans["waited_sec"]), 1)
         if ans["answer"] == "approve":
             # 漂移只判**不利方向**：买得更便宜 / 空得更高，拦掉它没道理
@@ -3361,7 +3379,7 @@ def _tick_body(cfg: Cfg, login, now: int,
                 "cancelled": "做单线程已停止，这条信号作废（不会补单）",
                 "blocked": "等待期间品种上已出现持仓（你手动开的），信号作废",
             }.get(ans["answer"], str(ans["answer"]))
-            row = {"ts": now, "kind": "skip", "p_up": p_up,
+            row = {"ts": done_ts, "kind": "skip", "p_up": p_up,
                    "direction": direction, "prog_dir": prog_dir,
                    "agree": agree, "feat": feat, "assist": True,
                    "signal_id": sig_id, "answer": ans["answer"],
@@ -3371,7 +3389,7 @@ def _tick_body(cfg: Cfg, login, now: int,
         if sig_slip is not None and sig_slip > float(cfg.assist_max_slip_usd):
             _set_assist_deny(state, "entry", cfg.assist_deny_cooldown)
             _mark_answered(state, "void_slip")
-            row = {"ts": now, "kind": "skip", "p_up": p_up,
+            row = {"ts": done_ts, "kind": "skip", "p_up": p_up,
                    "direction": direction, "prog_dir": prog_dir,
                    "agree": agree, "feat": feat, "assist": True,
                    "signal_id": sig_id, "answer": "void_slip",
@@ -3387,7 +3405,7 @@ def _tick_body(cfg: Cfg, login, now: int,
             ps = _positions(cfg.symbol)
             if ps is None:
                 _mark_answered(state, "void_unknown")
-                row = {"ts": now, "kind": "skip", "p_up": p_up,
+                row = {"ts": done_ts, "kind": "skip", "p_up": p_up,
                        "direction": direction, "prog_dir": prog_dir,
                        "agree": agree, "feat": feat, "assist": True,
                        "signal_id": sig_id, "answer": "void_unknown",
@@ -3397,7 +3415,7 @@ def _tick_body(cfg: Cfg, login, now: int,
         ok2, why2 = can_open(state, int(time.time()), has_pos, cfg, direction=direction)
         if not ok2:
             _mark_answered(state, "void_state")
-            row = {"ts": now, "kind": "skip", "p_up": p_up,
+            row = {"ts": done_ts, "kind": "skip", "p_up": p_up,
                    "direction": direction, "prog_dir": prog_dir,
                    "agree": agree, "feat": feat, "assist": True,
                    "signal_id": sig_id, "answer": "void_state",
@@ -3414,7 +3432,7 @@ def _tick_body(cfg: Cfg, login, now: int,
                              direction, cfg)
     if left_dir > 0:
         same_dir = int(state.get("last_close_dir") or 0) == int(direction)
-        row = {"ts": now, "kind": "skip", "p_up": p_up, "direction": direction,
+        row = {"ts": done_ts, "kind": "skip", "p_up": p_up, "direction": direction,
                "prog_dir": prog_dir, "agree": agree, "feat": feat,
                "veto": "same_dir_cooldown" if same_dir else "cooldown",
                "reason": f"{'同向' if same_dir else ''}平仓后冷却中，还需 "
@@ -3433,7 +3451,7 @@ def _tick_body(cfg: Cfg, login, now: int,
     # state 已被清空，这笔成了幽灵仓。检查放在 `send_open` 之前一格，
     # 前面所有开销（模型调用）都白花了，但这是唯一能保证不反向开仓的位置。
     if stop_ev is not None and stop_ev.is_set():
-        row = {"ts": now, "kind": "skip", "p_up": p_up, "direction": direction,
+        row = {"ts": done_ts, "kind": "skip", "p_up": p_up, "direction": direction,
                "prog_dir": prog_dir, "agree": agree, "feat": feat,
                "veto": "stopped",
                "reason": "做单线程已收到停止信号，这一笔不下单（清仓优先）"}
@@ -3443,7 +3461,7 @@ def _tick_body(cfg: Cfg, login, now: int,
 
     res = send_open(cfg, direction, regime)
     if not res.get("ok"):
-        row = {"ts": now, "kind": "open_failed", "p_up": p_up, "direction": direction,
+        row = {"ts": done_ts, "kind": "open_failed", "p_up": p_up, "direction": direction,
                "reason": decision.get("reason"), "error": res.get("reason")}
         # 同上：同意之后被券商拒掉，是最需要能对上号的一种结局。
         if sig_id:
@@ -3536,7 +3554,7 @@ def _tick_body(cfg: Cfg, login, now: int,
     state["last_tick_ts"] = now
 
     row = {
-        "ts": now, "kind": "open", "ticket": ticket, "direction": direction,
+        "ts": done_ts, "kind": "open", "ticket": ticket, "direction": direction,
         "lots": lots_used, "price": price, "p_up": p_up,
         "confidence": round(max(p_up, 1 - p_up), 4),
         "prog_dir": prog_dir, "agree": agree,

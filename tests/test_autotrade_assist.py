@@ -831,3 +831,81 @@ class TestHardStopLessonReachesEntry(TempLedger):
         row = [r for r in autotrade.read_log() if r.get("kind") == "review"][0]
         self.assertEqual(row["src"], "sl")
         self.assertEqual(autotrade.lesson_rows()[0]["src"], "sl")
+
+
+class TestConclusionTsOrder(TempLedger):
+    """结论行的 ts 必须晚于它所结论的信号行（2026-11-22）。
+
+    背景：结论行原来写 tick 起点的 `now`，而 `signal` 行写信号创建的真实时钟
+    （`_new_signal`）。辅助模式下两者中间隔着人点确认的等待（最长 90 秒），
+    于是同一件事在流水里变成「结论在前、信号在后」——真实账本实测 54 例
+    signal→skip、44 例 signal→open，最大差 90 秒。
+
+    文件顺序一直是对的（结论确实后写），但任何按 ts 排序、卡时间窗、或者
+    「按 ts 找这条信号之后发生了什么」的地方都会读反：面板上「已同意，但价
+    已跑了 3.38」会排在它所结论的那条信号**上面**。
+
+    这条测试用 SETUP 里那个 NOW（2026-09 的固定时刻）就没法发现——真实时钟
+    永远大于 NOW。所以断言写成相对关系：结论行 > 信号行。
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = autotrade.Cfg(assist=True, dry_run=True, interval_sec=60,
+                                 cooldown_sec=30)
+
+    def _run(self, answer, cfg=None, ans_ask=4000.24):
+        ans = {"answer": answer, "bid": 4000.0, "ask": ans_ask, "fp": None,
+               "waited_sec": 88.0, "src": "human", "late": False}
+        with mock.patch.object(autotrade, "ask_entry",
+                               return_value={"act": True, "p_up": 0.7,
+                                             "reason": "结构支持",
+                                             "source": "llm"}), \
+             mock.patch.object(autotrade, "_await_human", return_value=ans), \
+             mock.patch.object(autotrade, "send_open",
+                               return_value={"ok": True, "price": ans_ask,
+                                             "order": 555}):
+            return autotrade.tick(cfg or self.cfg, now=NOW,
+                                  quote=(4000.0, 4000.24), rows=bars_up(),
+                                  positions=[])
+
+    def _sig_ts(self):
+        rows = [r for r in autotrade.read_log() if r.get("kind") == "signal"]
+        self.assertTrue(rows, "辅助模式下应当有 signal 行")
+        return rows[-1]["ts"]
+
+    def test_deny_row_comes_after_its_signal(self):
+        row = self._run("deny")
+        self.assertEqual(row["kind"], "skip")
+        self.assertGreater(row["ts"], self._sig_ts(),
+                           "否决行排到了它所结论的信号行之前")
+
+    def test_open_row_comes_after_its_signal(self):
+        row = self._run("approve")
+        self.assertEqual(row["kind"], "open")
+        self.assertGreater(row["ts"], self._sig_ts(),
+                           "开仓行排到了它所结论的信号行之前")
+
+    def test_void_slip_row_comes_after_its_signal(self):
+        # 信号价 4000.24，答复时 4001.10 → 不利偏离 0.86 > 0.80，作废
+        row = self._run("approve", ans_ask=4001.10)
+        self.assertEqual(row["answer"], "void_slip")
+        self.assertGreater(row["ts"], self._sig_ts())
+
+    def test_whole_log_is_monotonic_after_wait(self):
+        """等待之后不该再有「时间倒流」的行——这是面板时间线可读的前提。"""
+        self._run("deny")
+        ts = [r["ts"] for r in autotrade.read_log()]
+        self.assertEqual(ts, sorted(ts))
+
+    def test_auto_mode_still_stamps_tick_start(self):
+        """没有等待的模式行为不变：结论行仍是 tick 起点。
+
+        改的只是「辅助模式等完之后用真实时钟」，别把计时口径一起改了——
+        冷却、持仓时长、心跳全都按 `now` 算。
+        """
+        cfg = autotrade.Cfg(assist=False, dry_run=True, interval_sec=60,
+                            cooldown_sec=30)
+        row = self._run("approve", cfg=cfg)
+        self.assertEqual(row["kind"], "open")
+        self.assertEqual(row["ts"], NOW)
