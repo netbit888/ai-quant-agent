@@ -93,6 +93,7 @@ function paintBars(id, labels, values, opt) {
     x: vals.map(c => Number(c.attrs.x)),
     y: vals.map(c => Number(c.attrs.y)),
     rects: rects.map(c => ({ y: Number(c.attrs.y), h: Number(c.attrs.height) })),
+    values,
     H: (opt && opt.H) || 156,
     padT: 14, padB: 24,
   };
@@ -235,12 +236,27 @@ class ChartAxisTest(unittest.TestCase):
 
     # ---- 柱顶数值 ----
 
-    def test_every_bar_carries_its_value(self):
-        """每根柱子都要有一个数值标签，一个不多一个不少。"""
+    def test_every_nonzero_bar_carries_its_value(self):
+        """每根**非零**柱子都要有一个数值标签，一个不多一个不少。
+
+        零值不标（2026-11-25）：逐日盈亏切到「手工」档，14 天里常有 9 天没有
+        手工单，每格都写 0.00 会排成一整行数字，把真正的柱子淹掉。柱子本身
+        仍然照画（1.5px 贴零线），几何和悬停都没变。
+        """
         for name in ("sparse", "many", "big"):
             b = self.r["barVals"][name]
-            self.assertEqual(b["n"], len(b["rects"]), name + " 的柱子与标签数量不一致")
+            want = len([v for v in b["values"] if v])
+            self.assertEqual(b["n"], want, name + " 的柱子与标签数量不一致")
+            self.assertEqual(len(b["rects"]), len(b["values"]), name + " 少画了柱子")
             self.assertTrue(all(t.strip() for t in b["texts"]), name + " 有空标签")
+
+    def test_zero_bars_draw_but_do_not_label(self):
+        """0.00 是噪音：柱子留着（否则「这天有交易但恰好为零」看不出来），标签去掉。"""
+        many = self.r["barVals"]["many"]
+        self.assertEqual(len(many["rects"]), 14)
+        self.assertEqual(many["n"], 12)
+        self.assertNotIn("+0.00", many["texts"])
+        self.assertNotIn("-0.00", many["texts"])
 
     def test_value_labels_are_signed(self):
         """正数带 +、负数带 -，看图不用先看颜色。"""

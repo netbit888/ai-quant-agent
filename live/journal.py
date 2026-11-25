@@ -282,6 +282,10 @@ class Trade:
     # 用这个字段区分「这一笔实际结算了多少」，成本也按它算，否则会重复计点差。
     volume_closed: float = 0.0
     partial: bool = False  # True = 还有剩余手数没平（这条记录只是已实现部分）
+    # 开仓 deal 的 magic：0 = 券商端手工单，非 0 = EA（本程序 20261022）。
+    # 归属必须看**开仓**那一笔——人工在终端平掉程序仓位时，平仓 deal 的 magic
+    # 会变成 0，按平仓 deal 分会把「程序开的仓」算成手工单（2026-11-25 实测 8 笔）。
+    magic: int = 0
 
     @property
     def is_closed(self) -> bool:
@@ -430,6 +434,8 @@ def build_trades(deals: list[dict]) -> list[Trade]:
             volume=round(vol, 4),
             entry_time=first["time"],
             entry_price=round(entry_price, 6),
+            # 归属看开仓 deal（见 Trade.magic 注释）
+            magic=int(first.get("magic") or 0),
             gross=round(sum(x["profit"] for x in outs), 2),
             commission=round(sum(x["commission"] for x in items), 2),
             swap=round(sum(x["swap"] for x in items), 2),

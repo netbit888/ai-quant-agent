@@ -116,8 +116,16 @@
     </div>
     <div class="card">
       <div class="card-head">
-        <h2>逐日盈亏</h2>
-        <button class="btn-ghost btn-max" data-chart="chartDaily" onclick="openChartMax(this.dataset.chart)" title="最大化查看">⤢</button>
+        <h2 id="chartDailyTitle">逐日盈亏</h2>
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="mini" id="dailyNote"></span>
+          <div class="win-tabs" id="dailySeg">
+            <button class="win-tab active" data-src="all" onclick="pickDailySource(this)">全部</button>
+            <button class="win-tab" data-src="ai" onclick="pickDailySource(this)">程序</button>
+            <button class="win-tab" data-src="manual" onclick="pickDailySource(this)">手工</button>
+          </div>
+          <button class="btn-ghost btn-max" data-chart="chartDaily" onclick="openChartMax(this.dataset.chart)" title="最大化查看">⤢</button>
+        </div>
       </div>
       <svg id="chartDaily" viewBox="0 0 620 156" preserveAspectRatio="none"></svg>
     </div>

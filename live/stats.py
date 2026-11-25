@@ -229,14 +229,22 @@ def compute(
     by_reason = group(lambda t: t.get("close_reason") or "manual", _reason_cn)
 
     # ---- 逐日 ----
+    # 每天多给一份「程序/手工」拆分（2026-11-25）：这张图原来只有合计，17 天
+    # +509.30 看着像系统的成绩，按开仓 magic 拆开才发现程序只占 +26.80、其余
+    # 全是手工单。归属看开仓 deal（人工平掉程序仓时平仓 deal magic=0）。
     day_map: dict[str, dict] = {}
     for t in closed:
         d = _day(t["exit_time"])
-        row = day_map.setdefault(d, {"date": d, "trades": 0, "wins": 0, "profit": 0.0, "volume": 0.0})
+        row = day_map.setdefault(d, {"date": d, "trades": 0, "wins": 0, "profit": 0.0,
+                                     "volume": 0.0, "ai": 0.0, "manual": 0.0,
+                                     "trades_ai": 0, "trades_manual": 0})
+        is_ai = bool(t.get("magic"))
         row["trades"] += 1
         row["wins"] += 1 if t["profit"] > 0 else 0
         row["profit"] = round(row["profit"] + t["profit"], 2)
         row["volume"] = round(row["volume"] + (t.get("volume_closed") or t["volume"]), 4)
+        row["ai" if is_ai else "manual"] = round(row["ai" if is_ai else "manual"] + t["profit"], 2)
+        row["trades_ai" if is_ai else "trades_manual"] += 1
     daily = [day_map[k] for k in sorted(day_map)]
     for row in daily:
         row["win_rate"] = round(row["wins"] / row["trades"] * 100, 1) if row["trades"] else 0.0

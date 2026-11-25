@@ -341,7 +341,9 @@ function barText(v, d) {
 }
 
 function drawBars(svgId, labels, values, opt) {
-  CHART_REG[svgId] = { kind: 'bars', args: [labels, values, opt] };
+  // title 跟着登记走：最大化弹层重放时 args 里的 opt 被换成大尺寸的一份，
+  // 但 `逐日盈亏` 的标题会随筛选档位变（全部/程序/手工），得单独存一份。
+  CHART_REG[svgId] = { kind: 'bars', args: [labels, values, opt], title: (opt && opt.title) || '' };
   const svg = $(svgId);
   // 宽高参数化：最大化弹层重绘时传大尺寸；缺省 620x156 与老版一致
   const W = (opt && opt.W) || 620, H = (opt && opt.H) || 156,
@@ -400,6 +402,9 @@ function drawBars(svgId, labels, values, opt) {
     const t = svgEl('text', { x: cx, y: H - 6, class: 'lbl', 'text-anchor': 'middle' });
     t.textContent = labels[i];
     svg.appendChild(t);
+    // 零值不标数（柱子照画，1.5px 贴零线）：一档里没交易的日子如果也写 0.00，
+    // 14 天能排出一整行「0.00」，把真正的柱子淹掉。
+    if (!v) return;
 
     // 正柱标在柱顶上方、负柱标在柱底下方；贴边时夹进绘图区，
     // 不许压住上面那根柱子，也不许掉进日期行。

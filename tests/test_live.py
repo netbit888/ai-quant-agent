@@ -124,6 +124,85 @@ def _trade(pid, profit, entry_offset, hold_min=60, reason="sl", direction=1):
     }
 
 
+class TestTradeAttribution(unittest.TestCase):
+    """程序单 / 手工单的归属（2026-11-25）。
+
+    判据是**开仓 deal 的 magic**。实测：人工在终端平掉程序仓位时，平仓 deal
+    的 magic 会变成 0（11-25 那笔 +54.00 就是这样），按平仓 deal 分会把程序开的
+    仓算成手工单——8 笔合计 +260.70，足够把「程序只占 5%」这个结论整个翻掉。
+    """
+
+    def test_magic_comes_from_open_deal(self):
+        deals = [
+            dict(deal(1, 900, 0, 0, 0.1, 4000.0), magic=20261022, comment="aqa_ai"),
+            dict(deal(2, 900, 1, 1, 0.1, 4010.0, profit=100.0, t=T0 + 60), magic=0),
+        ]
+        t = build_trades(deals)[0]
+        self.assertEqual(t.magic, 20261022, "人工平掉程序仓，归属仍是程序")
+
+    def test_manual_position_stays_manual(self):
+        deals = [
+            dict(deal(3, 901, 0, 0, 0.1, 4000.0), magic=0),
+            dict(deal(4, 901, 1, 1, 0.1, 3990.0, profit=-100.0, t=T0 + 60), magic=0),
+        ]
+        self.assertEqual(build_trades(deals)[0].magic, 0)
+
+    def test_missing_magic_defaults_to_zero(self):
+        """老账本没有 magic 字段：按手工算，不能当成程序单。"""
+        deals = [
+            deal(5, 902, 0, 0, 0.1, 4000.0),
+            deal(6, 902, 1, 1, 0.1, 4010.0, profit=10.0, t=T0 + 60),
+        ]
+        self.assertEqual(build_trades(deals)[0].magic, 0)
+
+
+class TestDailySplit(unittest.TestCase):
+    """逐日盈亏按「程序 / 手工」拆分（2026-11-25）。
+
+    这张图原来只有合计：17 天 +509.30 看着像系统的成绩，按开仓来源拆开才
+    知道程序只占 +26.80。拆错方向比不拆更糟——所以既要钉单日，也要钉
+    「两档之和 == 合计」这个恒等式，否则图上「全部」会和自己对不上。
+    """
+
+    def test_one_day_two_sources(self):
+        trades = [
+            dict(_trade(1, 100.0, 0), magic=20261022),
+            dict(_trade(2, -40.0, 60), magic=20261022),
+            dict(_trade(3, 300.0, 120), magic=0),
+        ]
+        s = compute(trades, {"balance": 1000}, 1000.0)
+        row = s["daily"][0]
+        self.assertAlmostEqual(row["ai"], 60.0)
+        self.assertAlmostEqual(row["manual"], 300.0)
+        self.assertAlmostEqual(row["profit"], 360.0)
+        self.assertEqual(row["trades_ai"], 2)
+        self.assertEqual(row["trades_manual"], 1)
+
+    def test_sources_sum_back_to_total(self):
+        trades = [
+            _trade(1, 10.0, 0),
+            dict(_trade(2, -30.0, DAY), magic=20261022),
+            dict(_trade(3, 50.0, DAY + 60), magic=0),
+            _trade(4, -5.0, 2 * DAY),
+        ]
+        s = compute(trades, {"balance": 1000}, 1000.0)
+        for row in s["daily"]:
+            self.assertAlmostEqual(row["ai"] + row["manual"], row["profit"])
+            self.assertEqual(row["trades_ai"] + row["trades_manual"], row["trades"])
+        self.assertAlmostEqual(sum(r["ai"] for r in s["daily"]), -30.0)
+        self.assertAlmostEqual(sum(r["manual"] for r in s["daily"]), 55.0)
+
+    def test_day_without_one_source_is_zero_not_missing(self):
+        """只有程序单的那天，manual 必须是 0 而不是缺字段。
+
+        前端三档共用同一段日期轴，缺字段会被读成 undefined → 那根柱子消失
+        但日期还在，图上就成了「那天手工单恰好没交易」，肉眼看不出区别。
+        """
+        s = compute([dict(_trade(1, 10.0, 0), magic=20261022)], {"balance": 1000}, 1000.0)
+        self.assertEqual(s["daily"][0]["manual"], 0.0)
+        self.assertEqual(s["daily"][0]["trades_manual"], 0)
+
+
 class TestStats(unittest.TestCase):
     def test_empty(self):
         s = compute([], None, 0)

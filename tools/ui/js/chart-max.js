@@ -51,7 +51,7 @@ function openChartMax(id) {
   // 让弹层说和卡片不一样的话。横轴固定笔序（切换已删），图例也就没有条件分支了。
   const rollTitleEl = id === 'chartRolling' ? $('rollTitle') : null;
   $('chartMaskTitle').textContent = (rollTitleEl && rollTitleEl.textContent)
-    || CHART_TITLES[id] || id;
+    || (reg.title || '') || CHART_TITLES[id] || id;
   const rollOpt = id === 'chartRolling' && reg.args[3] ? reg.args[3] : null;
   const rollHas100 = !!(rollOpt && rollOpt.series && rollOpt.series.length > 1);
   $('chartMaskLegend').textContent = (id === 'chartRolling')

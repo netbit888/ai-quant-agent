@@ -4,6 +4,10 @@ let liveTimer = null;
 let liveLoading = false;
 let acctList = [];        // /api/accounts 的原始结果，删除按钮靠它判断是不是当前账户
 let curLogin = null;      // 当前查看的账户，逐笔理由要用它决定写进哪个账本
+// 逐日盈亏的筛选档位：all 全部 / ai 程序单 / manual 手工单
+// 归属按**开仓** deal 的 magic（0 = 手工，非 0 = 程序），后端 stats.compute 已拆好。
+let dailySrc = 'all';
+let lastDailyRows = [];   // 全量逐日（不止图上 14 天），切换档位和算「全期」都用它
 
 const money = (v, d = 2) => (v === null || v === undefined) ? '—'
   : (v > 0 ? '+' : '') + Number(v).toFixed(d);
@@ -224,8 +228,9 @@ function renderLive(d) {
     ? `峰值 ${fmt(s.peak_balance)} · 谷值 ${fmt(s.trough_balance)}` + (s.wipeouts ? ` · 清零 ${s.wipeouts} 次` : '')
     : '';
 
-  const daily = (s.daily || []).slice(-14);
-  drawBars('chartDaily', daily.map(x => x.date.slice(5)), daily.map(x => x.profit));
+  // 逐日盈亏：三档共用同一段日期轴（全量 daily 先存下来，切换不重新取数）
+  lastDailyRows = (s.daily || []);
+  paintDaily();
 
   // ---- 每日余额快照 ----
   const hist = d.account_daily || [];
@@ -336,6 +341,43 @@ function renderLive(d) {
   syncDeleteButton(d);
   // AI 卡片不在这里刷：它有自己 1 秒一次的独立循环（见文件末尾），
   // 否则账本一刷新就顺带拉一次，两边节奏互相打乱。
+}
+
+
+/* ==================== 逐日盈亏：程序 / 手工 ====================
+   这张图原来是券商账本合计（magic 0 和程序 20261022 混在一起），17 天
+   +509.30 看着像系统的成绩，按**开仓来源**拆开才知道程序只占 +26.80、其余
+   全是手工单。归属必须看开仓 deal——人工在终端平掉程序仓时，平仓 deal 的
+   magic 会变成 0，按平仓分会把 8 笔程序单算成手工（2026-11-25 实测）。
+
+   切换只换数据不换坐标：三档共用同一段日期轴，否则「切换」会被读成「时间变了」。 */
+function pickDailySource(btn) {
+  dailySrc = (btn && btn.dataset.src) || 'all';
+  document.querySelectorAll('#dailySeg .win-tab')
+    .forEach(el => el.classList.toggle('active', el === btn));
+  paintDaily();
+}
+
+function paintDaily() {
+  const rows = lastDailyRows || [];
+  if (!rows.length) {
+    drawBars('chartDaily', [], [], { title: '逐日盈亏' });
+    $('dailyNote').textContent = '';
+    return;
+  }
+  // 图上只放最近 14 天，但「全期拆分」用全量——两个窗口混着看才最容易误读
+  const win = rows.slice(-14);
+  const suffix = { all: '', ai: ' · 程序单', manual: ' · 手工单' }[dailySrc] || '';
+  const title = '逐日盈亏' + suffix;
+  // 这一档当天没交易就给 0（不画柱），横轴与「全部」逐格对齐
+  const vals = win.map(x => (dailySrc === 'all' ? (x.profit || 0) : (x[dailySrc] || 0)));
+  $('chartDailyTitle').textContent = title;
+  drawBars('chartDaily', win.map(x => x.date.slice(5)), vals, { title });
+
+  const sum = k => rows.reduce((a, x) => a + (x[k] || 0), 0);
+  const cnt = k => rows.reduce((a, x) => a + (x[k] || 0), 0);
+  $('dailyNote').textContent = `全期 程序 ${money(sum('ai'))} ${cnt('trades_ai')}笔`
+    + ` · 手工 ${money(sum('manual'))} ${cnt('trades_manual')}笔`;
 }
 
 
