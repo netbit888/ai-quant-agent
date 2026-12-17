@@ -969,7 +969,16 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True, "exiting": True, "note": "已经在退出"})
             return
         _QUITTING.set()
-        updater.spawn_setup_then_quit()
+        try:
+            updater.spawn_setup_then_quit()
+        except Exception as exc:  # noqa: BLE001
+            # 安装链没起来就不能退出：清掉退出标志，留在当前版本继续用。
+            # 否则用户看到的是「程序自己没了、新版也没装上」。
+            _QUITTING.clear()
+            self._json(500, {"ok": False,
+                             "error": f"启动安装程序失败，已继续使用当前版本 v{APP_VERSION}："
+                                      f"{type(exc).__name__}: {exc}"})
+            return
         self._json(200, {"ok": True, "exiting": True})
         if _SHELL == "native":
             _schedule_window_quit(0.35)
@@ -2182,14 +2191,16 @@ def main(argv=None) -> int:
         # 迁移失败绝不能挡住面板启动——教训还在原文件里，没丢
         print(f"[!] 经验库迁移失败（不影响启动）：{type(exc).__name__}: {exc}")
 
-    # 更新器：清掉上次升级的残留安装包；安装版后台静默检查新版本。
-    # 都在 daemon 线程里、短超时、异常全吞——github.com 连不上是常态，
-    # 检测绝不能拖慢启动，更不能把面板搞挂。
+    # 更新器：进入软件时自动检查新版本，同时判定上次升级的结局。
+    # auto_check_on_start 自己吞掉所有异常并降级返回「继续用当前版本」，
+    # 外层再兜一层只是双保险——github.com 连不上是常态，检测绝不能拖慢启动。
     try:
         from tools import updater
-        updater.cleanup_stale()
-        if appdirs.is_frozen():
-            updater.start_check()
+        r = updater.auto_check_on_start()
+        if r.get("degraded"):
+            print(f"[!] 自动检查更新失败，继续使用当前版本：{r.get('error')}")
+        elif r.get("last_upgrade") and not r["last_upgrade"]["ok"]:
+            print(f"[!] 上次升级未完成，继续使用 v{APP_VERSION}")
     except Exception as exc:  # noqa: BLE001
         print(f"[!] 更新器初始化失败（不影响启动）：{type(exc).__name__}: {exc}")
 

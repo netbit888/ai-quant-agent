@@ -95,6 +95,16 @@ MID_KBPS = 128            # 128~512：8 段
 CANARY_MAX = 256 * 1024
 CANARY_SECONDS = 4.0
 
+# ---- 启动自动检查 / 升级结果回显 -------------------------------------------
+# 自动检查只做「看一眼」，绝不自动下载、绝不自动安装：后者会自己关掉用户正在
+# 用的软件，失败时代价比「没更新」大得多。检查失败 = 原版本照常进软件。
+PENDING_NAME = "pending.json"     # 升级动作发出前落的凭据，下次启动判结果
+UPDATE_LOG = "update.jsonl"       # 检查/升级结果写这里，失败也要看得见
+
+# 从本地安装包文件名抠出目标版本，用于判定「升级到底成没成」。
+_SETUP_VER = re.compile(r"AIQuant-Setup-(\d+(?:\.\d+)+)\.exe$")
+_DELTA_VER = re.compile(r"AIQuant-Delta-\d+(?:\.\d+)+-to-(\d+(?:\.\d+)+)\.exe$")
+
 # RLock 而不是 Lock：start_check 持锁期间要调 _set（它自己也拿锁），
 # 非重入锁在这里当场死锁——第一个跑 start_check 的测试就抓住了这个 bug。
 _lock = threading.RLock()
@@ -104,6 +114,8 @@ _state: dict = {
     "download": {"status": "idle", "received": 0, "total": 0, "pct": 0,
                  "file": None, "error": None, "segments": 0, "retries": 0,
                  "probe_kbps": 0.0, "probe_try": 0},
+    # 上次升级的结局，snapshot() 带给前端；None = 没有待判定的升级
+    "last_upgrade": None,
 }
 _last_check = 0.0
 
@@ -117,7 +129,9 @@ def snapshot() -> dict:
     """GET /api/app/update/progress 的载荷。check + download 一起回。"""
     with _lock:
         return {"mode": ui_mode(), "check": dict(_state["check"]),
-                "download": dict(_state["download"])}
+                "download": dict(_state["download"]),
+                "last_upgrade": dict(_state["last_upgrade"])
+                if _state["last_upgrade"] else None}
 
 
 # ---------------------------------------------------------------- 模式判定
@@ -281,6 +295,110 @@ def _run_quiet() -> None:
     except Exception as exc:  # noqa: BLE001  线程内的最后防线
         _set("check", status="error", error=f"{type(exc).__name__}: {exc}",
              checked_at=time.time())
+
+
+# ------------------------------------------------- 启动自动检查 / 升级回显
+
+def _log_update(action: str, **kv) -> None:
+    """更新链路的可观测性。失败只记日志这条铁律的落点；写日志本身也不许抛。"""
+    try:
+        root = appdirs.logs_dir()
+        root.mkdir(parents=True, exist_ok=True)
+        rec = {"ts": int(time.time()), "action": action,
+               "version": APP_VERSION}
+        rec.update(kv)
+        with (root / UPDATE_LOG).open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _pending_path() -> Path:
+    return _update_dir() / PENDING_NAME
+
+
+def _read_pending() -> dict | None:
+    try:
+        d = json.loads(_pending_path().read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _write_pending(target: str) -> None:
+    p = _pending_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    body = {"from": APP_VERSION, "to": str(target or ""),
+            "ts": int(time.time())}
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(body, ensure_ascii=False, indent=2),
+                   encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def _clear_pending() -> None:
+    try:
+        _pending_path().unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def target_version(dest: str | Path) -> str:
+    """从安装包文件名取目标版本；取不到退回本次 check 的 latest。"""
+    name = Path(dest).name
+    for rx in (_SETUP_VER, _DELTA_VER):
+        m = rx.fullmatch(name)
+        if m:
+            return m.group(1)
+    with _lock:
+        return str(_state["check"].get("latest") or "")
+
+
+def _resolve_pending() -> dict | None:
+    """判上次升级的结局。判完就清凭据，绝不让它永久挂着。
+
+    APP_VERSION 是编译进 exe 的常量：升级成功后新版进程读到的就是目标版本，
+    所以用「当前版本 == pending.to」判定成功，比查安装日志或注册表可靠。
+    不等 = 安装没完成（失败/被取消/中途断电），**什么也不回滚、什么也不重装**，
+    原版本继续用，只把结论记进日志和 state 让界面能回显。
+    """
+    pending = _read_pending()
+    if pending is None:
+        return None
+    target = str(pending.get("to") or "")
+    ok = bool(target) and APP_VERSION == target
+    result = {"ok": ok, "from": str(pending.get("from") or ""),
+              "to": target, "version": APP_VERSION,
+              "reason": None if ok else "升级未完成，已继续使用当前版本"}
+    _log_update("upgrade_ok" if ok else "upgrade_failed",
+                **{k: v for k, v in result.items() if k != "reason"},
+                reason=result["reason"])
+    with _lock:
+        _state["last_upgrade"] = result
+    _clear_pending()
+    return result
+
+
+def auto_check_on_start() -> dict:
+    """进入软件时自动检查更新的唯一入口。
+
+    返回 ``ok=True`` 的含义是「启动没被挡住」，**不是「检查成功」**：
+    任何异常都吞掉、记日志、降级返回，面板照常用当前版本起来。
+    只检查，不下载不安装——自动装会自己关掉用户的软件。
+    """
+    try:
+        cleanup_stale()
+        last = _resolve_pending()
+        if ui_mode() != "full":
+            return {"ok": True, "skipped": "not_full", "last_upgrade": last}
+        res = start_check()
+        _log_update("startup_check", status=res.get("status"),
+                    mode="full")
+        return {"ok": True, "started": True, "last_upgrade": last}
+    except Exception as exc:  # noqa: BLE001  启动路径上的最后防线
+        _log_update("startup_error", error=f"{type(exc).__name__}: {exc}")
+        return {"ok": True, "degraded": True,
+                "error": f"{type(exc).__name__}: {exc}"}
 
 
 # ---------------------------------------------------------------- 下载
@@ -752,6 +870,13 @@ def spawn_setup_then_quit() -> None:
                      creationflags=subprocess.CREATE_NO_WINDOW
                      | subprocess.DETACHED_PROCESS,
                      close_fds=True)
+    # Popen 成功才落凭据：装不装得成由下次启动 _resolve_pending 判定。
+    # 写凭据失败不挡安装链，但要留痕（否则升级结果会变成不可见）。
+    try:
+        _write_pending(target_version(dest))
+        _log_update("upgrade_spawned", to=target_version(dest))
+    except Exception as exc:  # noqa: BLE001
+        _log_update("pending_write_failed", error=f"{type(exc).__name__}: {exc}")
 
 
 def cleanup_stale() -> None:

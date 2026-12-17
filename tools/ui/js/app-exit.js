@@ -229,6 +229,11 @@ async function startupUpdateCheck() {
   const j0 = await updateProgress();
   if (!j0) return;                       // 后端都没连上，别谈更新
   const btn = $('appUpdate');
+  // 上次升级没装成：后端已判完并清掉凭据，这里只把「继续用旧版本」写进悬停提示。
+  // 不弹窗、不自动重试下载——失败后的自动动作比「没更新」更烦人。
+  if (j0.last_upgrade && !j0.last_upgrade.ok && btn) {
+    btn.title = `上次升级未完成，已继续使用 v${j0.last_upgrade.version}`;
+  }
   if (j0.mode !== 'full') {
     // 源码/绿色版没有升级通道：藏按钮，留一句话给好奇的人
     if (btn) {
@@ -287,15 +292,28 @@ async function startUpdateDownload() {
 }
 
 async function applyUpdate() {
-  const go = $('updateGo'), later = $('updateLater');
+  const go = $('updateGo'), later = $('updateLater'), prog = $('updateProgress');
   go.disabled = true; later.disabled = true;
-  $('updateProgress').textContent = '正在退出并启动安装程序，装完后应用会自动重启…';
+  prog.textContent = '正在退出并启动安装程序，装完后应用会自动重启…';
+  let failed = null;
   try {
-    await fetch('/api/app/update/apply', {
+    // 能读到响应 = 进程没按计划退出，说明安装链没起来；非 ok 必须回显，
+    // 否则用户盯着「正在退出…」以为卡死，实际是升级失败、旧版本还在。
+    const r = await fetch('/api/app/update/apply', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ confirm: true }),
     });
+    if (r && !r.ok) {
+      let msg = '启动安装程序失败，已继续使用当前版本';
+      try { const j = await r.json(); if (j && j.error) msg = j.error; } catch (e) {}
+      failed = msg;
+    }
   } catch (e) { /* fetch 断开 = 进程按计划退出，不是失败 */ }
+  if (failed) {
+    go.disabled = false; later.disabled = false;
+    go.textContent = '重试升级'; go.onclick = applyUpdate;
+    prog.textContent = failed;
+  }
 }
 
 /* 窗口 X 被点时由 Python 侧调用。复用 quitApp，不另写一套。
