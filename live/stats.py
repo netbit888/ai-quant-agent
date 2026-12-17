@@ -33,6 +33,25 @@ def _weekday(ts: int) -> int:
     return datetime.fromtimestamp(ts, timezone.utc).weekday()  # 0=周一
 
 
+def _roi(pnl: float, deposits: float) -> float | None:
+    """盈亏相对净入金（本金）的百分比——整个系统里「收益率」的唯一口径。
+
+    分母就是净投入本金（入金 − 出金），不换成余额、峰值余额或保证金占用：
+    余额会被出入金和已实现盈亏改动，拿它当分母，同一笔盈利在出入金前后会
+    算出两个不同的「收益率」。分母不可用时返回 None，绝不写 0% 假装算过。
+    """
+    return round(pnl / deposits * 100, 1) if deposits > 0 else None
+
+
+def _today_payload(row: dict | None, today: str, deposits: float) -> dict:
+    """今日这一行的副本，附上相对本金的收益率；不往 daily 里塞多余字段。"""
+    out = dict(row) if row else {
+        "date": today, "trades": 0, "wins": 0, "profit": 0.0, "win_rate": 0.0,
+    }
+    out["return_pct"] = _roi(out["profit"], deposits)
+    return out
+
+
 WEEKDAY_CN = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
 
 
@@ -146,10 +165,14 @@ def compute(
     closed.sort(key=lambda t: t["exit_time"])
 
     if not closed:
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         return {
             "empty": True,
             "count": 0,
             "note": "账本里还没有已平仓的交易",
+            "deposits": round(deposits, 2),
+            "return_pct": None,
+            "today": _today_payload(None, today, deposits),
             "cost": cost_summary([]),
             "daily": [],
             "by_symbol": [],
@@ -294,9 +317,10 @@ def compute(
         # 频率按「有交易的天」算：span_days 把没开单的日子也算进分母，
         # 隔几天打一次的人会被算成「低频」，跟实际状态不符。
         "trades_per_day": round(len(closed) / max(active_days, 1), 2),
-        "today": today_row or {"date": today, "trades": 0, "wins": 0, "profit": 0.0, "win_rate": 0.0},
+        "today": _today_payload(today_row, today, deposits),
         "deposits": round(deposits, 2),
-        "return_pct": round(net / deposits * 100, 1) if deposits > 0 else None,
+        # 收益率口径统一走 _roi：今日和累计、后端和前端都别自己再除一次。
+        "return_pct": _roi(net, deposits),
         "account": account,
         # 点差按实测规格表补算：账本 profit 不含点差，不补就等于成本记 0
         "cost": cost_summary(closed),

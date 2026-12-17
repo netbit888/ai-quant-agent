@@ -41,13 +41,16 @@
   </div>
 
   <div class="kpis" id="revPerf">
-    <div class="kpi"><div class="k">今日盈亏</div><div class="v mono" id="lvToday">—</div><div class="s" id="lvTodaySub">按平仓日统计</div></div>
-    <div class="kpi"><div class="k">累计净盈亏</div><div class="v mono" id="lvNet">—</div><div class="s" id="lvNetSub">全部已平仓</div></div>
+    <div class="kpi"><div class="k">今日盈亏</div><div class="v mono" id="lvToday">—</div><div class="kpi-roi mono" id="lvTodayRoi">—</div><div class="s" id="lvTodaySub">按平仓日统计</div></div>
+    <div class="kpi"><div class="k">累计净盈亏</div><div class="v mono" id="lvNet">—</div><div class="kpi-roi mono" id="lvNetRoi">—</div><div class="s" id="lvNetSub">全部已平仓</div></div>
     <div class="kpi"><div class="k">胜率</div><div class="v mono" id="lvWin">—</div><div class="s" id="lvWinSub">—</div></div>
     <div class="kpi"><div class="k">盈利因子</div><div class="v mono" id="lvPf">—</div><div class="s">&lt; 1 必亏</div></div>
     <div class="kpi"><div class="k">最大回撤</div><div class="v mono neut" id="lvDd">—</div><div class="s" id="lvDdSub">占峰值余额</div></div>
     <div class="kpi"><div class="k">持仓中位数</div><div class="v mono neut" id="lvHold">—</div><div class="s">越短成本占比越高</div></div>
   </div>
+  <!-- 口径透明比多画一个数字重要：百分比是相对本金的，分母固定为净入金。
+       不写清楚，出入金之后同一个金额会读出两个「收益率」。 -->
+  <div class="mini roi-note">收益率 = 盈亏 / 净入金（本金）；今日与累计同口径，由后端一次算好。</div>
 
   <div class="card">
     <div class="card-head">

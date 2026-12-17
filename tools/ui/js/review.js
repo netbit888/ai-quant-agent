@@ -193,14 +193,34 @@ function renderLive(d) {
 
   // ---- KPI ----
   const today = s.today || {};
+  // 币安式「金额 + 相对本金收益率」。分母固定是净入金（入金 − 出金），
+  // 由 live/stats.py::_roi 一次算好，前端不自己再除一遍——口径不许分叉。
+  // 分母不可用时如实显示「—」，绝不写 0% 假装算过。
+  const roi = (pct, id) => {
+    const el = $(id);
+    const v = (pct == null) ? null : Number(pct);
+    if (v == null || !Number.isFinite(v)) {
+      el.textContent = '—';
+      el.className = 'kpi-roi mono';
+      el.title = '收益率 = 盈亏 / 净入金；没有净入金记录时不显示';
+      return;
+    }
+    el.textContent = (v > 0 ? '+' : '') + fmt(v, 1) + '%';
+    el.className = 'kpi-roi mono ' + (v > 0 ? 'pos' : v < 0 ? 'neg' : '');
+    el.title = `收益率 = 盈亏 / 净入金 ${fmt(s.deposits)}`;
+  };
+  roi(today.return_pct, 'lvTodayRoi');
+  roi(s.return_pct, 'lvNetRoi');
+
   $('lvToday').textContent = money(today.profit);
   $('lvToday').className = 'v mono ' + signClass(today.profit);
   $('lvTodaySub').textContent = today.trades ? `${today.trades} 笔 · 胜率 ${today.win_rate}%` : '今日无平仓';
 
   $('lvNet').textContent = money(s.net);
   $('lvNet').className = 'v mono ' + signClass(s.net);
+  // 百分比已从副标题提到主数字下方，这里补分母本身：让「相对谁」看得见。
   $('lvNetSub').textContent = s.deposits
-    ? `${s.count} 笔 · 相对入金 ${fmt(s.return_pct, 1)}%`
+    ? `${s.count} 笔 · 净入金 ${fmt(s.deposits)}`
     : `${s.count || 0} 笔`;
 
   $('lvWin').textContent = s.win_rate != null ? fmt(s.win_rate, 1) + '%' : '—';

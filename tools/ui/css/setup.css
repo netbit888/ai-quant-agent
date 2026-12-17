@@ -43,6 +43,18 @@
     font-family: var(--mono); letter-spacing: -.8px; line-height: 1.1;
   }
   .kpi .s { font-size: var(--fs-1); color: var(--dim); margin-top: var(--sp1); letter-spacing: .2px; }
+  /* 币安式「金额 + 相对本金收益率」：收益率是唯一能跨资金规模、跨日期比较
+     的数，给它主数字正下方一档独立位置，别再埋进 .s 副标题的小字里。
+     只上涨跌色（.pos/.neg 已在上面定义），不加渐变/发光/动画/数字滚动——
+     .kpi .v 的光晕是既有样式，不扩散到这里。 */
+  .kpi .kpi-roi {
+    font-size: var(--fs-6); font-weight: 600; margin-top: var(--sp1);
+    line-height: 1.2; letter-spacing: -.2px; color: var(--dim);
+    font-variant-numeric: tabular-nums;
+  }
+  .kpi .kpi-roi.pos { color: var(--up); }
+  .kpi .kpi-roi.neg { color: var(--down); }
+  .roi-note { margin-top: var(--sp2); }
   /* 涨跌色：**不带光晕**。原来每条数字都在发 18px 的绿光/红光，一屏十几个
      数字同时发光 = 全都是重点 = 没有重点，而且数字边缘会糊，扫读变慢。
      只在首屏大数字（KPI 的 .v）上留一点点，用来标记"这一块是主数字"。 */
