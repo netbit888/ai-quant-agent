@@ -251,17 +251,20 @@ class Handler(BaseHTTPRequestHandler):
             # 实盘账本：账户 + 持仓 + 逐笔统计 + 近期质量
             # ?force=1 跳过 15 秒缓存重新读 MT5
             # ?account=<login> 看归档的历史账户（离线读磁盘，不同步 MT5）
+            # ?range=session|today|7d|30d|all 复盘台的时间范围（只影响 window 字段）
             #
             # 注意：这里**绝不调用 LLM**。GET 不能产生费用，
             # AI 复盘只在缓存命中时返回，否则 need_confirm=True 等用户确认。
             qs = parse_qs(parsed.query)
             force = "1" in (qs.get("force") or [])
             want = (qs.get("account") or [""])[0].strip()
+            rng = (qs.get("range") or ["all"])[0].strip()
             try:
                 from live import paths
+                from live import reconcile
                 from live.advisor import advise, api_call_summary, load_session_cache
                 from live.journal import collect, collect_offline
-                from live.stats import compute, risk_flags
+                from live.stats import compute, risk_flags, window_stats
 
                 offline = False
                 if want:
@@ -285,6 +288,13 @@ class Handler(BaseHTTPRequestHandler):
                 stats = compute(info["trades"], info["account"], info["deposits"], info.get("flows"))
                 flags = risk_flags(stats)
                 login = info.get("login") or want or None
+                # 时间范围：stats 保持全账户口径不动（advice / flags / scoring
+                # 都吃它），窗口结果单独放 window，由复盘台 KPI 与图表消费。
+                window = window_stats(info["trades"], info["account"],
+                                      info["deposits"], info.get("flows"),
+                                      rng, info.get("sessions"))
+                # 口径对账：全账户口径，不随窗口变——它解释的是"三套数字包含谁"。
+                recon = reconcile.build(info, stats, login)
                 # 逐笔进场理由：AI 复盘的输入之一，也随结果一起回给面板
                 trade_notes = paths.read_trade_notes(login)
                 # 人工标签（2026-11-20）：做单台能打标，复盘台却看不到——
@@ -322,6 +332,9 @@ class Handler(BaseHTTPRequestHandler):
                     "account": info["account"],
                     "positions": info["positions"],
                     "stats": stats,
+                    "window": window,
+                    "range": window.get("range"),
+                    "reconcile": recon,
                     "flags": flags,
                     "advice": advice,
                     # 花钱的总数跟账户无关，汇总看；离线时不重复计数

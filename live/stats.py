@@ -55,11 +55,15 @@ def _today_payload(row: dict | None, today: str, deposits: float) -> dict:
 WEEKDAY_CN = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
 
 
-def build_balance_curve(trades: list[dict], flows: list[dict] | None, deposits: float) -> dict:
+def build_balance_curve(trades: list[dict], flows: list[dict] | None,
+                        deposits: float, start_balance: float | None = None) -> dict:
     """按时间累积出账户余额曲线，并算出真实的峰值回撤。
 
     flows: [{"time": ts, "amount": 正数入金/负数出金}, ...]
            为 None 或空时，退化为「起始本金在首笔交易前一次性到账」。
+    start_balance: 窗口统计的水位起点（窗口开始那一刻的余额）。给了它
+           就从这条线起算，且不再补「净入金一次性到账」事件，但窗口内
+           的真实出入金流水仍然照常叠加。全账户统计时留 None。
     """
     closed = sorted([t for t in trades if t.get("exit_time")], key=lambda t: t["exit_time"])
 
@@ -67,8 +71,8 @@ def build_balance_curve(trades: list[dict], flows: list[dict] | None, deposits: 
     if flows:
         for f in flows:
             events.append((int(f["time"]), float(f["amount"]), 0))
-    elif deposits:
-        # 没有流水明细时，把净入金当作交易开始前到账
+    elif deposits and start_balance is None:
+        # 没有流水明细、也不是窗口统计时，把净入金当作交易开始前到账
         start = closed[0]["entry_time"] if closed else 0
         events.append((int(start), float(deposits), 0))
     for t in closed:
@@ -87,11 +91,12 @@ def build_balance_curve(trades: list[dict], flows: list[dict] | None, deposits: 
         else:
             groups.append((ts, [(amount, kind)]))
 
-    balance = 0.0
+    balance = float(start_balance or 0.0)
     # peak：用于计算回撤的水位线，出金时会同步下调
     # peak_high：历史最高余额，只增不减，用于展示
-    peak = 0.0
-    peak_high = 0.0
+    # 窗口统计时两者都从「起始水位」出发，回撤才不会把窗口前的攒盈算进来
+    peak = balance
+    peak_high = balance
     max_dd = 0.0
     max_dd_pct = 0.0
     max_dd_at = 0
@@ -160,7 +165,15 @@ def compute(
     account: dict | None = None,
     deposits: float = 0.0,
     flows: list[dict] | None = None,
+    curve_seed: float | None = None,
 ) -> dict:
+    """把一组已平仓交易汇总成面板用的统计。
+
+    ``deposits`` 是**净入金（存量本金）**，同时是收益率的分母和余额曲线的
+    兜底起点；``curve_seed`` 只给窗口统计用：窗口开始那一刻的账户余额。
+    两者必须分开——窗口的收益率分母仍然是全量净入金，但窗口内余额曲线
+    不能从 0 起算，否则回撤和峰值全是假的。
+    """
     closed = [t for t in trades if t.get("exit_time")]
     closed.sort(key=lambda t: t["exit_time"])
 
@@ -203,7 +216,9 @@ def compute(
         equity.append({"ts": t["exit_time"], "cum": round(cum, 2), "profit": t["profit"]})
 
     # ---- 真实回撤：基于账户余额曲线 ----
-    curve = build_balance_curve(closed, flows, deposits)
+    # 全账户：种子 = 净入金（无流水明细时视作交易开始前一次到账）；
+    # 窗口：种子 = 窗口开始时的余额，由 window_stats 从全量曲线量出来。
+    curve = build_balance_curve(closed, flows, deposits, start_balance=curve_seed)
 
     # ---- 连续盈亏 ----
     max_win_streak = max_loss_streak = cur_w = cur_l = 0
@@ -334,6 +349,84 @@ def compute(
         "best": max(closed, key=lambda t: t["profit"]),
         "worst": min(closed, key=lambda t: t["profit"]),
     }
+
+
+# ---------------------------------------------------------------- 时间范围
+# 面板上的「时间范围」只换**分子**（窗口内盈亏），分母永远是净入金这个存量
+# 本金。所以 7 天窗口和 30 天窗口读出的百分比可以直接比较，不会像"占当期
+# 余额"那样随出入金漂移。
+RANGE_LABELS = {
+    "session": "本场", "today": "今日", "7d": "7 天", "30d": "30 天", "all": "全部",
+}
+RANGE_ORDER = ("session", "today", "7d", "30d", "all")
+
+
+def range_since(key: str, trades: list[dict], sessions: list[dict] | None = None,
+                now: float | None = None) -> tuple[int, str]:
+    """（窗口起点 epoch 秒, 中文名）。未知 key 一律退回全部，不抛错。"""
+    if key not in RANGE_LABELS:
+        key = "all"
+    now = float(now if now is not None else datetime.now(timezone.utc).timestamp())
+    if key == "today":
+        d = datetime.fromtimestamp(now, timezone.utc)
+        since = datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp()
+    elif key == "7d":
+        since = now - 7 * 86400
+    elif key == "30d":
+        since = now - 30 * 86400
+    elif key == "session":
+        # sessions 是**倒序**（最近一场在前），切场口径见 live/sessions.py：
+        # 上一笔平仓到下一笔开仓超过 30 分钟断场。没有场次数据时退回按
+        # 最后一笔平仓前 30 分钟取，不假装精确。
+        ss = sessions or []
+        if ss and ss[0].get("start"):
+            since = float(ss[0]["start"])
+        else:
+            ends = sorted(int(t["exit_time"]) for t in trades if t.get("exit_time"))
+            since = float(ends[-1] - 1800) if ends else 0.0
+    else:
+        since = 0.0
+    return int(since), RANGE_LABELS[key]
+
+
+def opening_balance(trades: list[dict], flows: list[dict] | None,
+                    deposits: float, since: int) -> float:
+    """窗口开始那一刻的账户余额：全量余额曲线里 since 之前最后一个点。
+
+    窗口内回撤必须以这个数为水位起点。从 0 起算会把窗口前攒下的盈利全
+    算成"窗口内涨上去又跌回来"，回撤百分比凭空放大。
+    """
+    if since <= 0:
+        return 0.0
+    curve = build_balance_curve([t for t in trades if t.get("exit_time")],
+                               flows, deposits)
+    before = [p["balance"] for p in curve["series"] if p["ts"] < since]
+    return float(before[-1]) if before else 0.0
+
+
+def window_stats(trades: list[dict], account: dict | None = None,
+                 deposits: float = 0.0, flows: list[dict] | None = None,
+                 key: str = "all", sessions: list[dict] | None = None,
+                 now: float | None = None) -> dict:
+    """面板时间范围选择器的数据源。
+
+    刻意不自己算指标：过滤完交易与流水后交给 compute，保证窗口与全账户的
+    胜率/PF/回撤/成本/分组**逐字段同源**。只额外挂窗口边界信息。
+    """
+    since, label = range_since(key, trades, sessions, now)
+    if key == "all" or since <= 0:
+        out = compute(trades, account, deposits, flows)
+        out.update({"range": "all", "label": label, "since": 0,
+                    "opening_balance": 0.0})
+        return out
+    wtrades = [t for t in trades
+               if t.get("exit_time") and int(t["exit_time"]) >= since]
+    wflows = [f for f in (flows or []) if int(f["time"]) >= since]
+    seed = opening_balance(trades, flows, deposits, since)
+    out = compute(wtrades, account, deposits, wflows, curve_seed=seed)
+    out.update({"range": key, "label": label, "since": since,
+                "opening_balance": round(seed, 2)})
+    return out
 
 
 def _reason_cn(k: str) -> str:

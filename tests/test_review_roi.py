@@ -117,8 +117,12 @@ class TestRoiDisplay(unittest.TestCase):
 
     def test_frontend_does_not_recompute_the_ratio(self):
         js = REVIEW_JS.read_text(encoding="utf-8")
-        self.assertIn("today.return_pct", js)
-        self.assertIn("s.return_pct", js)
+        # 时间范围上线后：第一格吃后端下发的窗口统计，第二格仍是全账户锚。
+        # 两处都只是把后端算好的百分比交给同一个 roi()，不许自己再除一次。
+        self.assertIn("roi(w.return_pct, 'lvTodayRoi')", js)
+        self.assertIn("roi(s.return_pct, 'lvNetRoi')", js)
+        self.assertIn("const w = d.window || s;", js)
+        self.assertIn("qs.set('range', liveRange)", js)
         self.assertIn("收益率 = 盈亏 / 净入金", js)
         # 旧的「副标题里藏一句相对入金 X%」必须消失，否则两处数字口径会漂
         self.assertNotIn("相对入金", js)

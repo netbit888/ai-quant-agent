@@ -7,7 +7,11 @@ let curLogin = null;      // 当前查看的账户，逐笔理由要用它决定
 // 逐日盈亏的筛选档位：all 全部 / ai 程序单 / manual 手工单
 // 归属按**开仓** deal 的 magic（0 = 手工，非 0 = 程序），后端 stats.compute 已拆好。
 let dailySrc = 'all';
-let lastDailyRows = [];   // 全量逐日（不止图上 14 天），切换档位和算「全期」都用它
+let lastDailyRows = [];   // 当前时间范围的逐日（不止图上 14 天），切换档位和算合计都用它
+let lastDailyLabel = '全部';  // 当前时间范围中文名，逐日盈亏的说明跟着它走
+// 复盘台时间范围：只换分子（窗口内盈亏），分母恒为净入金存量本金。
+// 默认 today，和改造前第一格「今日盈亏」语义一致；指标一律由后端 window 下发。
+let liveRange = 'today';
 
 const money = (v, d = 2) => (v === null || v === undefined) ? '—'
   : (v > 0 ? '+' : '') + Number(v).toFixed(d);
@@ -70,6 +74,7 @@ async function loadLive(force = false) {
     if (force) qs.set('force', '1');
     const acct = $('acctPick').value;
     if (acct) qs.set('account', acct);
+    qs.set('range', liveRange);
     const r = await fetch('/api/live' + (qs.toString() ? '?' + qs : ''));
     liveData = await r.json();
     renderLive(liveData);
@@ -192,10 +197,20 @@ function renderLive(d) {
   $('acctLev').textContent = '1:' + (a.leverage || '—');
 
   // ---- KPI ----
-  const today = s.today || {};
+  // 时间范围只换分子：w 是 /api/live?range= 下发的窗口统计，s 是全账户锚。
+  // 第二格累计净盈亏恒定全量，方便「这一窗口 vs 全部」同屏对照。所有指标
+  // 都由后端 compute 一次算好，前端不自己再除一遍——口径不许分叉。
+  const w = d.window || s;
+  const wlabel = w.label || '今日';
+  $('lvRangeLabel').textContent = wlabel + '盈亏';
+  $('revRangeNote').textContent = `当前 ${wlabel} · KPI / 曲线 / 分维度同范围，收益率分母不随范围变化`;
+  $('roiNote').textContent = `收益率 = 盈亏 / 净入金（本金）${fmt(s.deposits)}；`
+    + `${wlabel}与累计同口径，分母不随时间范围变化。`;
+  document.querySelectorAll('#revRange .win-tab').forEach(
+    el => el.classList.toggle('active', el.dataset.range === (w.range || liveRange)));
+
   // 币安式「金额 + 相对本金收益率」。分母固定是净入金（入金 − 出金），
-  // 由 live/stats.py::_roi 一次算好，前端不自己再除一遍——口径不许分叉。
-  // 分母不可用时如实显示「—」，绝不写 0% 假装算过。
+  // 由 live/stats.py::_roi 一次算好。分母不可用时如实显示「—」，绝不写 0% 假装算过。
   const roi = (pct, id) => {
     const el = $(id);
     const v = (pct == null) ? null : Number(pct);
@@ -207,14 +222,15 @@ function renderLive(d) {
     }
     el.textContent = (v > 0 ? '+' : '') + fmt(v, 1) + '%';
     el.className = 'kpi-roi mono ' + (v > 0 ? 'pos' : v < 0 ? 'neg' : '');
-    el.title = `收益率 = 盈亏 / 净入金 ${fmt(s.deposits)}`;
+    el.title = `收益率 = 盈亏 / 净入金 ${fmt(s.deposits)} · 点击查看构成`;
   };
-  roi(today.return_pct, 'lvTodayRoi');
+  roi(w.return_pct, 'lvTodayRoi');
   roi(s.return_pct, 'lvNetRoi');
 
-  $('lvToday').textContent = money(today.profit);
-  $('lvToday').className = 'v mono ' + signClass(today.profit);
-  $('lvTodaySub').textContent = today.trades ? `${today.trades} 笔 · 胜率 ${today.win_rate}%` : '今日无平仓';
+  $('lvToday').textContent = money(w.net);
+  $('lvToday').className = 'v mono ' + signClass(w.net);
+  $('lvTodaySub').textContent = w.count
+    ? `${w.count} 笔 · 胜率 ${fmt(w.win_rate, 1)}%` : wlabel + '无平仓';
 
   $('lvNet').textContent = money(s.net);
   $('lvNet').className = 'v mono ' + signClass(s.net);
@@ -223,42 +239,50 @@ function renderLive(d) {
     ? `${s.count} 笔 · 净入金 ${fmt(s.deposits)}`
     : `${s.count || 0} 笔`;
 
-  $('lvWin').textContent = s.win_rate != null ? fmt(s.win_rate, 1) + '%' : '—';
+  $('lvWin').textContent = w.win_rate != null ? fmt(w.win_rate, 1) + '%' : '—';
   $('lvWin').className = 'v mono neut';
-  $('lvWinSub').textContent = s.count
-    ? `${s.wins} 胜 / ${s.losses} 负` + (s.flats ? ` / ${s.flats} 平` : '')
+  $('lvWinSub').textContent = w.count
+    ? `${w.wins} 胜 / ${w.losses} 负` + (w.flats ? ` / ${w.flats} 平` : '')
     : '—';
 
-  $('lvPf').textContent = s.pf != null ? fmt(s.pf) : '—';
-  $('lvPf').className = 'v mono ' + (s.pf != null && s.pf < 1 ? 'txt-bad' : '');
+  $('lvPf').textContent = w.pf != null ? fmt(w.pf) : '—';
+  $('lvPf').className = 'v mono ' + (w.pf != null && w.pf < 1 ? 'txt-bad' : '');
 
   // 回撤按「账户余额曲线」算，分母是峰值余额（不是净入金，也不是累计盈亏）
-  $('lvDd').textContent = s.max_dd_pct != null ? fmt(s.max_dd_pct, 1) + '%' : '—';
-  $('lvDdSub').textContent = s.dd_peak != null
-    ? `${fmt(s.dd_peak)} → ${fmt(s.trough_balance)}${s.wipeouts ? ' · 清零 ' + s.wipeouts + ' 次' : ''}`
+  $('lvDd').textContent = w.max_dd_pct != null ? fmt(w.max_dd_pct, 1) + '%' : '—';
+  // 无回撤时 dd_peak/trough 都是 0，硬打「0.00 → 0.00」像假数据
+  $('lvDdSub').textContent = w.max_dd
+    ? `${fmt(w.dd_peak)} → ${fmt(w.trough_balance)}${w.wipeouts ? ' · 清零 ' + w.wipeouts + ' 次' : ''}`
     : '占峰值余额';
-  $('lvHold').textContent = s.hold_median_min != null ? mins(s.hold_median_min) : '—';
+  $('lvHold').textContent = w.hold_median_min != null ? mins(w.hold_median_min) : '—';
 
   // ---- 图表 ----
-  // 余额曲线含出入金，与回撤口径一致，可以从图上直接核对
-  const bc = (s.balance_curve || []).map(x => x.balance);
+  // 余额曲线含出入金，与回撤口径一致，可以从图上直接核对。
+  // 窗口曲线的水位起点是窗口开始那一刻的余额（后端 curve_seed），不是 0。
+  const bc = (w.balance_curve || []).map(x => x.balance);
   drawArea('chartEquity', bc, bc.length && bc[bc.length - 1] >= bc[0] ? 'line-up' : 'line-down',
     bc.length && bc[bc.length - 1] >= bc[0] ? '#2ecc71' : '#ff4d4f');
   $('balNote').textContent = bc.length
-    ? `峰值 ${fmt(s.peak_balance)} · 谷值 ${fmt(s.trough_balance)}` + (s.wipeouts ? ` · 清零 ${s.wipeouts} 次` : '')
+    ? `${wlabel} · 峰值 ${fmt(w.peak_balance)}`
+      + (w.max_dd ? ` · 谷值 ${fmt(w.trough_balance)}` : ' · 无回撤')
+      + (w.wipeouts ? ` · 清零 ${w.wipeouts} 次` : '')
     : '';
 
-  // 逐日盈亏：三档共用同一段日期轴（全量 daily 先存下来，切换不重新取数）
-  lastDailyRows = (s.daily || []);
+  // 逐日盈亏：三档共用同一段日期轴（当前范围的 daily 先存下来，切换不重新取数）
+  lastDailyRows = (w.daily || []);
+  lastDailyLabel = wlabel;
   paintDaily();
 
   // ---- 每日余额快照 ----
-  const hist = d.account_daily || [];
+  // 账户级快照按窗口起点日期过滤（date 是 UTC 日），和上方曲线同范围。
+  // 它是快照不是逐笔成交，所以不能拿 exit_time 过滤，只能按日期。
+  const sinceDate = w.since ? new Date(w.since * 1000).toISOString().slice(0, 10) : '';
+  const hist = (d.account_daily || []).filter(x => !sinceDate || String(x.date || '') >= sinceDate);
   const bal = hist.map(x => x.balance);
   drawArea('chartBalance', bal, 'line-info', '#4a9eff', { W: 1240, H: 150 });
   $('histNote').textContent = hist.length
-    ? `已记录 ${hist.length} 天 · 首日 ${fmt(bal[0])} → 最新 ${fmt(bal[bal.length - 1])}`
-    : '尚无快照，服务运行中会每天自动记录一条';
+    ? `${wlabel} · 已记录 ${hist.length} 天 · 首日 ${fmt(bal[0])} → 最新 ${fmt(bal[bal.length - 1])}`
+    : '该范围内无快照，服务运行中会每天自动记录一条';
 
   // ---- 风险标记 ----
   $('flagBox').innerHTML = (d.flags || []).map(f => `
@@ -290,10 +314,10 @@ function renderLive(d) {
         <td class="mono">${r.pf != null ? fmt(r.pf) : '—'}</td>
       </tr>`).join('') : `<tr><td colspan="5" class="empty">无数据</td></tr>`;
   };
-  tbody('rowsDir', s.by_direction);
-  tbody('rowsReason', s.by_reason);
-  tbody('rowsSym', s.by_symbol);
-  tbody('rowsWeek', s.by_weekday);
+  tbody('rowsDir', w.by_direction);
+  tbody('rowsReason', w.by_reason);
+  tbody('rowsSym', w.by_symbol);
+  tbody('rowsWeek', w.by_weekday);
 
   // ---- 持仓 ----
   const pos = d.positions || [];
@@ -355,6 +379,9 @@ function renderLive(d) {
     }).join('') : '<tr><td colspan="12" class="empty">暂无平仓记录</td></tr>';
   }
 
+  // ---- 口径构成（全账户，不随时间范围变） ----
+  renderReconcile(d.reconcile);
+
   // ---- 本场复盘（盘后第一眼要看的） ----
   renderSessions(d);
   renderMarks(d);
@@ -396,8 +423,70 @@ function paintDaily() {
 
   const sum = k => rows.reduce((a, x) => a + (x[k] || 0), 0);
   const cnt = k => rows.reduce((a, x) => a + (x[k] || 0), 0);
-  $('dailyNote').textContent = `全期 程序 ${money(sum('ai'))} ${cnt('trades_ai')}笔`
+  $('dailyNote').textContent = `${lastDailyLabel} 程序 ${money(sum('ai'))} ${cnt('trades_ai')}笔`
     + ` · 手工 ${money(sum('manual'))} ${cnt('trades_manual')}笔`;
+}
+
+
+/* ==================== 时间范围 + 口径构成 ====================
+   两层结构共用一条纪律：数字由后端算好，前端只负责显示。
+   - 换范围 → 请求 /api/live?range=，后端 window_stats 过滤后交给 compute；
+   - 拆构成 → /api/live 的 reconcile，全账户口径，不随范围变。
+   前端不自己重算胜率/PF/回撤/成本，避免同一指标两处口径。 */
+function pickRange(btn) {
+  liveRange = (btn && btn.dataset.range) || 'today';
+  document.querySelectorAll('#revRange .win-tab')
+    .forEach(el => el.classList.toggle('active', el === btn));
+  loadLive();
+}
+
+function renderReconcile(r) {
+  r = r || {};
+  const led = r.ledger || {}, ai = r.program_ledger || {}, man = r.manual_ledger || {};
+  const cost = r.cost || {}, prog = r.program || {}, gap = r.gap || {};
+  const setVal = (id, v) => {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = v == null ? '—' : money(v);
+    el.className = 'mono v ' + (v == null ? '' : signClass(v));
+  };
+  $('recAiTrades').textContent = ai.trades != null ? `${ai.trades} 笔` : '—';
+  setVal('recAiNet', ai.net);
+  $('recManTrades').textContent = man.trades != null ? `${man.trades} 笔` : '—';
+  setVal('recManNet', man.net);
+  $('recLedgerTrades').textContent = led.trades != null ? `${led.trades} 笔` : '—';
+  setVal('recLedgerNet', led.net);
+  // 成本另列：账本 profit 不含点差，减进去凑不平反而是假账。
+  const c = cost.total_usd;
+  $('recCost').textContent = cost.spread_unknown ? '— · 缺实测规格'
+    : (c == null ? '—' : '-' + fmt(c));
+  $('recProgram').textContent = prog.closed != null
+    ? `${prog.closed} 笔 · ${money(prog.pnl)}` : '—';
+  $('recGap').textContent = gap.trades != null
+    ? `与券商账本差 ${gap.trades} 笔 · 口径不同，不是缺数据` : '';
+  $('recNotes').innerHTML = (r.notes || []).map(x => `<li>${esc(x)}</li>`).join('');
+
+  const share = r.top_share != null ? ` · 占复盘台净盈亏 ${fmt(r.top_share, 1)}%` : '';
+  $('recTopNote').textContent = `前 ${(r.top || []).length} 笔合计 ${money(r.top_sum)}${share}`;
+  $('recTopRows').innerHTML = (r.top || []).length ? (r.top || []).map(x => `
+    <tr>
+      <td class="mono">${ts2str(x.exit_time)}</td>
+      <td>${esc(x.symbol)}</td>
+      <td>${esc(x.origin)}</td>
+      <td class="mono ${signClass(x.profit)}">${money(x.profit)}</td>
+    </tr>`).join('') : '<tr><td colspan="4" class="empty">无平仓记录</td></tr>';
+}
+
+/* 收益率徽标下钻：点 +17.7% 要能回答「钱由哪几笔来」。
+   展开构成卡里的前 3 笔并滚过去，落点减去吸顶带 + 导航条的高度。 */
+function openRoiBreakdown() {
+  const box = $('recTop');
+  if (box) box.classList.remove('hidden');
+  const card = $('reconcileCard');
+  if (!card) return;
+  const off = (typeof revNavOffset === 'function') ? revNavOffset() : 0;
+  window.scrollTo({ top: Math.max(0, card.getBoundingClientRect().top + window.scrollY - off),
+                    behavior: 'smooth' });
 }
 
 

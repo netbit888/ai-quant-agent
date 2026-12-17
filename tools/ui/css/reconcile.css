@@ -1,0 +1,49 @@
+  /* ---------------- 时间范围 + 口径构成 ----------------
+     币安式读数的两层结构：上面一排换时间范围（只换分子），下面一张卡
+     把总盈亏拆成构成并说明口径。这里只用既有 token、tabular-nums 与
+     --up/--down，不加渐变、发光、动画、新配色。 */
+
+  .rev-range {
+    display: flex; align-items: center; gap: var(--sp1) var(--sp2); flex-wrap: wrap;
+    margin: 0 0 var(--sp4); padding: var(--sp1) var(--sp2);
+    background: var(--surf2); border: 1px solid var(--border); border-radius: var(--r-md);
+  }
+  .rev-range > .mini:first-child { color: var(--dim); letter-spacing: .4px; margin-right: var(--sp1); }
+  .rev-range .mini:last-child { margin-left: auto; color: var(--dim); }
+  /* 复用 .win-tab 的尺寸，但把它的渐变激活态收敛成一块平底：
+     一屏里已经有 KPI 主数字，选择器不该再抢一次视觉焦点。 */
+  .rev-range .win-tab.active {
+    background: rgba(74,158,255,.16); box-shadow: none; color: var(--info-lit);
+  }
+
+  .kpi .kpi-roi { cursor: pointer; }
+  .kpi .kpi-roi:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+  .rec-grid { display: flex; flex-direction: column; }
+  .rec-row {
+    display: grid; grid-template-columns: 1fr 92px 132px; align-items: baseline;
+    gap: var(--sp3); padding: var(--sp2) 0;
+    border-bottom: 1px solid var(--border); font-size: var(--fs-4);
+  }
+  .rec-row .k { color: var(--text); }
+  .rec-row .k .mini { color: var(--dim); }
+  .rec-row .mono { font-variant-numeric: tabular-nums; color: var(--dim); text-align: right; }
+  .rec-row .mono.v { font-size: var(--fs-6); color: var(--text); }
+  /* 涨跌色要压过上面那条 .rec-row .mono.v（同色系 --up/--down，不新建蓝） */
+  .rec-row .mono.v.pos { color: var(--up); }
+  .rec-row .mono.v.neg { color: var(--down); }
+  .rec-row.rec-total { border-top: 1px solid var(--border-hi); border-bottom: 0; font-weight: 500; }
+  .rec-row.rec-cost .k, .rec-row.rec-cost .mono.v { color: var(--dim); }
+  .rec-row.rec-cost .mono.v { font-size: var(--fs-4); }
+
+  .rec-compare {
+    display: flex; align-items: baseline; gap: var(--sp3); flex-wrap: wrap;
+    margin-top: var(--sp3); padding-top: var(--sp3); border-top: 1px solid var(--border);
+    font-size: var(--fs-2); color: var(--dim);
+  }
+  .rec-compare .mono { font-size: var(--fs-4); color: var(--text); font-variant-numeric: tabular-nums; }
+
+  .rec-top { margin-top: var(--sp4); }
+  #recTopNote { margin-bottom: var(--sp2); }
+  .rec-notes { line-height: 1.6; padding-left: var(--sp5); color: var(--dim); }
+  .rec-notes li { margin-bottom: var(--sp1); }

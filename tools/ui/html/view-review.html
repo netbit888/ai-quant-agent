@@ -12,6 +12,20 @@
     <button class="rev-nav-btn" data-rev-to="revFlow">持仓流水</button>
   </nav>
 
+  <!-- 时间范围：只换分子（窗口内盈亏），分母恒为净入金这个存量本金。
+       默认 today，和改造前第一格「今日盈亏」语义完全一致，零回归。
+       不占 revNav 的分组 id，滚动高亮不受影响。窗口结果由 /api/live?range=
+       的 window 字段下发，前端不自己重算任何指标。 -->
+  <div class="rev-range" id="revRange" role="group" aria-label="时间范围">
+    <span class="mini">时间范围</span>
+    <button class="win-tab" data-range="session" onclick="pickRange(this)">本场</button>
+    <button class="win-tab active" data-range="today" onclick="pickRange(this)">今日</button>
+    <button class="win-tab" data-range="7d" onclick="pickRange(this)">7 天</button>
+    <button class="win-tab" data-range="30d" onclick="pickRange(this)">30 天</button>
+    <button class="win-tab" data-range="all" onclick="pickRange(this)">全部</button>
+    <span class="mini" id="revRangeNote"></span>
+  </div>
+
   <!-- 以下全部是原「实盘复盘」页的卡片，S1 原样搬入复盘台，一个字未改。 -->
 
   <!-- 运行计数：做单台上只留「模型调用失败 / 主动放弃」两条，其余都是
@@ -41,8 +55,8 @@
   </div>
 
   <div class="kpis" id="revPerf">
-    <div class="kpi"><div class="k">今日盈亏</div><div class="v mono" id="lvToday">—</div><div class="kpi-roi mono" id="lvTodayRoi">—</div><div class="s" id="lvTodaySub">按平仓日统计</div></div>
-    <div class="kpi"><div class="k">累计净盈亏</div><div class="v mono" id="lvNet">—</div><div class="kpi-roi mono" id="lvNetRoi">—</div><div class="s" id="lvNetSub">全部已平仓</div></div>
+    <div class="kpi"><div class="k" id="lvRangeLabel">今日盈亏</div><div class="v mono" id="lvToday">—</div><div class="kpi-roi mono" id="lvTodayRoi" onclick="openRoiBreakdown()">—</div><div class="s" id="lvTodaySub">按平仓日统计</div></div>
+    <div class="kpi"><div class="k">累计净盈亏</div><div class="v mono" id="lvNet">—</div><div class="kpi-roi mono" id="lvNetRoi" onclick="openRoiBreakdown()">—</div><div class="s" id="lvNetSub">全部已平仓</div></div>
     <div class="kpi"><div class="k">胜率</div><div class="v mono" id="lvWin">—</div><div class="s" id="lvWinSub">—</div></div>
     <div class="kpi"><div class="k">盈利因子</div><div class="v mono" id="lvPf">—</div><div class="s">&lt; 1 必亏</div></div>
     <div class="kpi"><div class="k">最大回撤</div><div class="v mono neut" id="lvDd">—</div><div class="s" id="lvDdSub">占峰值余额</div></div>
@@ -50,7 +64,53 @@
   </div>
   <!-- 口径透明比多画一个数字重要：百分比是相对本金的，分母固定为净入金。
        不写清楚，出入金之后同一个金额会读出两个「收益率」。 -->
-  <div class="mini roi-note">收益率 = 盈亏 / 净入金（本金）；今日与累计同口径，由后端一次算好。</div>
+  <div class="mini roi-note" id="roiNote">收益率 = 盈亏 / 净入金（本金）；今日与累计同口径，由后端一次算好。</div>
+
+  <!-- 口径桥接：复盘台那个总盈亏拆成「程序单 / 手工单」，并把三套口径的
+       包含关系写清楚。**全账户口径，不随上方时间范围变化**——它回答的是
+       "每个数字包含谁"，窗口内的波动归 window_stats 管。
+       成本另列不参与加总：账本 profit 不含点差，硬减进去凑不平是假账。 -->
+  <div class="card" id="reconcileCard">
+    <div class="card-head">
+      <h2>盈亏构成</h2>
+      <span class="mini">券商账本口径 · 全账户 · 不随时间范围变化</span>
+    </div>
+    <div class="rec-grid">
+      <div class="rec-row">
+        <span class="k">程序单 <span class="mini">magic≠0</span></span>
+        <span class="mono" id="recAiTrades">—</span>
+        <span class="mono v" id="recAiNet">—</span>
+      </div>
+      <div class="rec-row">
+        <span class="k">手工单 <span class="mini">magic=0</span></span>
+        <span class="mono" id="recManTrades">—</span>
+        <span class="mono v" id="recManNet">—</span>
+      </div>
+      <div class="rec-row rec-total">
+        <span class="k">复盘台盈亏合计</span>
+        <span class="mono" id="recLedgerTrades">—</span>
+        <span class="mono v" id="recLedgerNet">—</span>
+      </div>
+      <div class="rec-row rec-cost">
+        <span class="k">点差 + 费用 <span class="mini">另列，不参与加总</span></span>
+        <span class="mono"></span>
+        <span class="mono v" id="recCost">—</span>
+      </div>
+    </div>
+    <div class="rec-compare">
+      <span>AI 做单战绩（程序账本）</span>
+      <span class="mono" id="recProgram">—</span>
+      <span class="mini" id="recGap">—</span>
+    </div>
+    <!-- 收益率徽标下钻：前 3 笔贡献。默认收起，不占首屏。 -->
+    <div class="rec-top hidden" id="recTop">
+      <div class="mini" id="recTopNote"></div>
+      <table><thead><tr><th>平仓时间</th><th>品种</th><th>归属</th><th>盈亏</th></tr></thead><tbody id="recTopRows"></tbody></table>
+    </div>
+    <details class="rev-fold"><summary class="mini">展开：三套口径为什么对不上</summary>
+      <ul class="mini rec-notes" id="recNotes"></ul>
+    </details>
+  </div>
 
   <div class="card">
     <div class="card-head">
