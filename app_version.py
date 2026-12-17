@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 
-APP_VERSION = "1.5.42"
+APP_VERSION = "1.5.43"
 
 _NUM = re.compile(r"(\d+(?:\.\d+)*)")
 
