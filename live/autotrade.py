@@ -5793,6 +5793,12 @@ _MANUAL_SHADOW_MISS_MAX = 30
 # 文件里会攒一堆永远等不到成交的僵尸条目。
 _MANUAL_SHADOW_TTL_SEC = 86400
 
+# 浮盈路径（2026-12-17）：每 3 秒推进影子时记一个**真实观测到的浮盈**，
+# 不用 K 线事后重建——K 线最高价不等于能成交的价，画出来会骗人。
+# 这是"行情给了多少 / 我拿了多少"唯一的第一性证据；峰值数字只是结论。
+_MANUAL_FP_MAX = 240      # 影子内上限，超过就隔点抽稀（首尾必留，仍覆盖全程）
+_MANUAL_FP_ROW_MAX = 80   # 落流水行的上限：summary 每秒回 recent=30 行，别撑胖
+
 
 def _manual_shadow_path(login=None) -> Path:
     return paths.account_dir(paths.resolve_login(login)) / _MANUAL_SHADOW_FILE
@@ -5858,8 +5864,60 @@ def _manual_shadow_new(m: dict, cfg) -> dict:
         # 只是一个数字，看不出是它自己走坏的还是人改坏的。
         "sl": float(m.get("sl") or 0.0),
         "sl0": None, "risk0": None,
+        # [[epoch_sec, 浮盈], ...]：真实观测序列，首尾即开仓/最后观测。
+        "fp_series": [],
         "seen_ts": int(time.time()),
     }
+
+
+def _fp_append(sh: dict, fp, now: int) -> bool:
+    """把一次真实观测到的浮盈追加进影子，返回是否改了影子。
+
+    坏值一律不记（NaN/inf/字符串会污染整张图）；同秒重复只覆盖最后一点；
+    超过上限就隔点抽稀，**首尾必留** —— 抽稀只丢中间密度，丢了两端
+    就等于把"从哪开始/到哪结束"删掉，那正是这张图要回答的问题。
+    """
+    try:
+        v = float(fp)
+    except (TypeError, ValueError):
+        return False
+    if not math.isfinite(v):
+        return False
+    v = round(v, 2)
+    ser = sh.get("fp_series")
+    if not isinstance(ser, list):
+        ser = []
+    ser = [p for p in ser
+           if isinstance(p, (list, tuple)) and len(p) == 2
+           and isinstance(p[1], (int, float)) and math.isfinite(float(p[1]))]
+    if ser and int(ser[-1][0]) == int(now):
+        ser[-1] = [int(now), v]
+    else:
+        ser.append([int(now), v])
+    if len(ser) > _MANUAL_FP_MAX:
+        ser = [ser[0]] + ser[1:-1:2] + [ser[-1]]
+    sh["fp_series"] = ser
+    return True
+
+
+def _fp_series_for_row(sh: dict) -> list:
+    """落进流水行的浮盈路径：等距抽到 ≤80 点，首尾必留。
+
+    影子留 240 点是为了长持仓不失真，但面板每秒轮询 recent=30 行——
+    全塞进去等于每秒多传几十 KB，而 620px 宽的图根本画不出 240 个拐点。
+    """
+    ser = sh.get("fp_series")
+    if not isinstance(ser, list):
+        return []
+    pts = [[int(p[0]), round(float(p[1]), 2)] for p in ser
+           if isinstance(p, (list, tuple)) and len(p) == 2
+           and isinstance(p[1], (int, float)) and math.isfinite(float(p[1]))]
+    if len(pts) < 2:
+        return []
+    if len(pts) <= _MANUAL_FP_ROW_MAX:
+        return pts
+    step = (len(pts) - 1) / (_MANUAL_FP_ROW_MAX - 1)
+    return [pts[int(round(i * step))] for i in range(_MANUAL_FP_ROW_MAX)]
 
 
 def _manual_risk_usd(cfg, sh: dict, sl: float) -> float | None:
@@ -6008,6 +6066,9 @@ def _manual_close_row(sh: dict, now: int, login=None) -> dict | None:
         # 人工标签快照（2026-11-18）。和程序单同一个口径：`趋势单 · 顺势突破`。
         # 手工单尤其需要它——这笔的策略判定全在标签里，流水本身只有价格。
         "label": trade_labels.label_of(ticket, login),
+        # 浮盈路径（2026-12-17）：真实观测序列，不是重建；升级前的单为空数组。
+        # 面板据此画"行情给了多少 / 我拿了多少"，没有就如实说没有，不合成。
+        "fp_series": _fp_series_for_row(sh),
     }
 
 
@@ -6085,6 +6146,10 @@ def _manual_shadow_sync(cfg, rows: list[dict], fps: dict, login=None,
         fp = fps.get(t)
         if fp is None:
             continue
+        # 浮盈路径：和峰值同源、同一轮观测，别另读一次报价。
+        # 放在 _track_peak 之前没有特殊含义，只是两者都吃同一个 fp。
+        if _fp_append(sh, fp, now):
+            changed = True
         # 峰值 + t3/t5：和程序单同一套（_track_peak 内部会调 _mark_burst）
         if _track_peak(sh, float(fp), now):
             changed = True
@@ -6128,6 +6193,7 @@ def _manual_shadow_sync(cfg, rows: list[dict], fps: dict, login=None,
                 "sl0": sh.get("sl0"), "risk0": sh.get("risk0"), "r_mult": None,
                 "reason": "手工单已平仓（券商成交没读到，盈亏未知）",
                 "source": "manual", "dry_run": False,
+                "fp_series": _fp_series_for_row(sh),
             }
         try:
             append_log(row, login)

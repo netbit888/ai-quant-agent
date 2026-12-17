@@ -91,6 +91,11 @@ global.fetch = async (url, opts) => {
   return { json: async () => liveJson };
 };
 global.setInterval = () => 0;
+// 排版调度（review.js / app-exit.js / sig-modal.js 顶层都会调）。假 DOM 没有
+// 布局，回调不执行即可；缺了它整段脚本在第一句就抛，冒烟从「渲染有没有错」
+// 退化成「跑不起来」。
+global.requestAnimationFrame = () => 0;
+global.cancelAnimationFrame = () => {};
 global.URLSearchParams = class { constructor() {} set() {} toString() { return ''; } };
 // window 必须有：模板末尾是裸的 window.addEventListener('resize'|'load', …)，
 // 那是浏览器专用写法（不该为测试改成 typeof 判断）。缺了它整段脚本在第
@@ -107,7 +112,7 @@ let failed = false;
 (async () => {
 try {
   const body = script.replace(/pollState\(\);[\s\S]*$/, '');
-  const fn = new Function(body + '\n; return {renderLive, renderQuality, renderAutoTrade, atSay, atErrHtml, startAutoTrade, stopAutoTrade, resetAutoTrade, loadLessons, lpDeleteCurrent, enterTradingFullscreen, exitTradingFullscreen, updateCurtain, loadLlm, onLlmProviderChange, switchLlm, closeModal, reasonCn, mins, money, fmt, ts2str, renderTradeDetail, PROG_DIR_TEXT, atSpreadCostUsd, atSymbol, atSymbolLabel, fillSymbolOptions, atLots, paintAcctClock};');
+  const fn = new Function(body + '\n; return {renderLive, renderQuality, renderAutoTrade, atSay, atErrHtml, startAutoTrade, stopAutoTrade, resetAutoTrade, loadLessons, lpDeleteCurrent, enterTradingFullscreen, exitTradingFullscreen, updateCurtain, loadLlm, onLlmProviderChange, switchLlm, closeModal, reasonCn, mins, money, fmt, ts2str, renderTradeDetail, PROG_DIR_TEXT, atSpreadCostUsd, atSymbol, atSymbolLabel, fillSymbolOptions, atLots, paintAcctClock, qualKey};');
   const api = fn();
   api.renderLive(liveJson);
   console.log(`renderLive 执行成功（账户 ${liveJson.account && liveJson.account.login}）`);
@@ -167,7 +172,11 @@ try {
   console.log(`  过程指标 ${proc.length} 行 ${proc.length === 5 ? '✓' : '✗'}`);
   if (proc.length !== 5) failed = true;
   for (const [, name, val, note] of proc) console.log(`    ${name} ${val} | ${note}`);
-  const c = ((q.windows || [])[0] || {}).current || {};
+  // 用**实际渲染的窗口**判断：qualKey 默认 '20n'，windows[0] 未必是它。
+  // 以前硬取 windows[0]，那个窗口样本不足、渲染窗口却足够，于是误报成
+  // 「说明列仍在给结论」。护栏本身没错，错的是前提。
+  const c = ((q.windows || []).find(w => w.key === api.qualKey)
+             || (q.windows || [])[0] || {}).current || {};
   if (c.low_sample && proc.some(([, , , note]) => !note.includes('样本不足'))) {
     console.log('  ✗ 窗口样本不足，但说明列仍在给结论');
     failed = true;

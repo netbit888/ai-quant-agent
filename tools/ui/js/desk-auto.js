@@ -389,6 +389,14 @@ function renderAutoTrade(a) {
   // 整树重建会清掉文字选中、把滚动位置弹回顶部、鼠标悬停的浮窗当场消失。
   // 判据直接用生成好的 HTML 本身，不另立一份"哪些字段算变化"的规则——
   // 那样两处迟早不一致，而症状是"数字变了界面没变"，比多画几次难查得多。
+  // 浮盈路径弹窗按 ticket 直接取行（trade-path.js 的 PATH_ROWS），不另发请求。
+  // 每轮重建：面板 1 秒一轮询，表里永远只放当前窗口内的行，不会攒旧单。
+  for (const k of Object.keys(PATH_ROWS)) delete PATH_ROWS[k];
+  for (const r of rows) {
+    if (r.ticket && Array.isArray(r.fp_series) && r.fp_series.length >= 2) {
+      PATH_ROWS[r.ticket] = r;
+    }
+  }
   const rowsHtml = rows.length ? rows.map(r => {
     const dirTxt = r.direction ? (r.direction > 0 ? '多' : '空') : '—';
     const dirCls = r.direction > 0 ? 'pos-long' : (r.direction < 0 ? 'pos-short' : '');
@@ -406,11 +414,17 @@ function renderAutoTrade(a) {
     // 手工单的 R 基准 = 开仓时那笔 SL 的最坏亏损：+74.2 / −30 和 +74.2 / −100
     // 是完全不同的两笔交易，只写美元数看不出来。
     const rMult = (r.r_mult == null) ? null : Number(r.r_mult);
-    const peakLine = (r.peak_pnl == null) ? ''
+    // 「路径」只在真有逐点观测时出现。升级前的单没有 fp_series，不给按钮——
+    // 点开一张空图或者拿峰值凑一条线，都是拿结论冒充证据。
+    const pathBtn = (r.ticket && Array.isArray(r.fp_series) && r.fp_series.length >= 2)
+      ? `<button class="path-btn" onclick="openTradePath(${Number(r.ticket) || 0})"
+           title="看这一笔的浮盈路径">路径</button>`
+      : '';
+    const peakLine = (r.peak_pnl == null) ? (pathBtn ? `<div class="mini">${pathBtn}</div>` : '')
       : `<div class="mini" style="opacity:.7">峰 ${money(r.peak_pnl)}`
         + (atrPeak == null ? '' : ' · ' + fmt(atrPeak, 1) + '×')
         + (rMult == null ? '' : ' · ' + fmt(rMult, 2) + 'R')
-        + burstTag + '</div>';
+        + burstTag + pathBtn + '</div>';
     // p_up 微条：中轴 0.50，往哪边偏就往哪边填。数字保留（要能对上账本），
     // 但「偏了多少」交给条——读 0.62 再心算减 0.5 是每轮都要做一遍的负担。
     let putCell = '<span class="mini">—</span>';

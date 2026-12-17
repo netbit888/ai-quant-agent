@@ -102,7 +102,9 @@
       <span class="mini" id="rollNote"></span>
       <button class="btn-ghost btn-max" data-chart="chartRolling" onclick="openChartMax(this.dataset.chart)" title="最大化查看">⤢</button>
     </div>
+    <details class="rev-fold"><summary class="mini">展开：滚动期望（近 20 笔 · 100 笔对照）</summary>
     <svg id="chartRolling" viewBox="0 0 1240 150" preserveAspectRatio="none"></svg>
+    </details>
   </div>
 
   <div class="grid2" id="revCurve">
@@ -137,7 +139,9 @@
       <span class="mini" id="histNote"></span>
       <button class="btn-ghost btn-max" data-chart="chartBalance" onclick="openChartMax(this.dataset.chart)" title="最大化查看">⤢</button>
     </div>
+    <details class="rev-fold"><summary class="mini">展开：账户余额每日快照</summary>
     <svg id="chartBalance" viewBox="0 0 1240 150" preserveAspectRatio="none"></svg>
+    </details>
   </div>
 
   <div class="grid2" id="revAi">
@@ -171,8 +175,8 @@
   </div>
 
   <div class="grid2">
-    <div class="card l3"><h2>分品种</h2><table><thead><tr><th>品种</th><th>笔数</th><th>胜率</th><th>净盈亏</th><th>PF</th></tr></thead><tbody id="rowsSym"></tbody></table></div>
-    <div class="card l3"><h2>分星期</h2><table><thead><tr><th>星期</th><th>笔数</th><th>胜率</th><th>净盈亏</th><th>PF</th></tr></thead><tbody id="rowsWeek"></tbody></table></div>
+    <div class="card l3"><h2>分品种</h2><details class="rev-fold"><summary class="mini">展开明细</summary><table><thead><tr><th>品种</th><th>笔数</th><th>胜率</th><th>净盈亏</th><th>PF</th></tr></thead><tbody id="rowsSym"></tbody></table></details></div>
+    <div class="card l3"><h2>分星期</h2><details class="rev-fold"><summary class="mini">展开明细</summary><table><thead><tr><th>星期</th><th>笔数</th><th>胜率</th><th>净盈亏</th><th>PF</th></tr></thead><tbody id="rowsWeek"></tbody></table></details></div>
   </div>
 
   <div class="card" id="revFlow">

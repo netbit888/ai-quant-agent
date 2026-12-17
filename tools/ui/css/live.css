@@ -239,3 +239,17 @@
     color: var(--info-lit); background: rgba(74,158,255,.18);
     box-shadow: 0 0 0 1px rgba(74,158,255,.3) inset;
   }
+
+  /* 复盘台次要层（2026-12-17）：XAUUSD 单品种、几十笔样本下，「分星期 /
+     分品种 / 每日余额快照 / 滚动期望」是噪声被包装成正式卡片，不该和
+     「本场复盘」占同等视觉权重。原地收进 details —— 分组 id 和文档顺序
+     都不动，revNav 的滚动高亮照常工作；想细看的人点一下就能展开。 */
+  .rev-fold { margin-top: var(--sp2); }
+  .rev-fold > summary {
+    cursor: pointer; color: var(--dim); font-size: var(--fs-1);
+    list-style: none; padding: var(--sp1) 0;
+  }
+  .rev-fold > summary::-webkit-details-marker { display: none; }
+  .rev-fold > summary::before { content: "▸ "; color: var(--muted); }
+  .rev-fold[open] > summary::before { content: "▾ "; }
+  .rev-fold > svg, .rev-fold > table { margin-top: var(--sp2); }

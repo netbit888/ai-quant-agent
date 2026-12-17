@@ -162,4 +162,19 @@
   </div>
 </div>
 
+<!-- 单笔浮盈路径（2026-12-17）：数据直接取流水行的 fp_series，不另发请求。
+     独立 DOM，不和 #tradeMask 共用：那个是程序单的全链路档案，手工单点进去
+     只会得到「找不到开仓记录」；这里两种平仓行都能开。 -->
+<div class="modal-mask hidden" id="pathMask" onclick="if(event.target===this) pathMaskClose()">
+  <div class="modal modal-path" role="dialog" aria-modal="true">
+    <h4 id="pathTitle">这一笔的浮盈路径</h4>
+    <div class="mini" id="pathNote"></div>
+    <div class="path-wrap" id="pathWrap"><svg id="pathSvg" preserveAspectRatio="none"></svg></div>
+    <div class="path-readout" id="pathReadout"></div>
+    <div class="actions">
+      <button class="btn-cancel" onclick="pathMaskClose()">关闭</button>
+    </div>
+  </div>
+</div>
+
 
