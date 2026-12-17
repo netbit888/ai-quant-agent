@@ -278,6 +278,11 @@ def start_daily(interval_sec: int = 1800) -> None:
         while True:
             try:
                 ensure_all_today()
+                # 异地副本挂同一个 30 分钟循环，不另起线程。局部 import 避开
+                # backup <-> offsite 的循环导入；没配置时 sync_if_configured 静默跳过。
+                from live import offsite
+
+                offsite.sync_if_configured()
             except Exception as exc:  # noqa: BLE001
                 # 任何未知异常都不能终止这个线程——那等于备份悄悄停了。
                 _log({"ok": False, "error": f"{type(exc).__name__}: {exc}", "where": "loop"})
