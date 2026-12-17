@@ -211,6 +211,36 @@ python -m live.backup --restore 2026-11-04 --login 277733809 --yes
 `config/` 不进备份——里面有 LLM API key，复制出去等于扩散密钥。备份只读源目录、
 只写 `data/backups/`，失败不影响启动和做单。
 
+### 异地副本
+
+上面那些 zip 和账本同在 `data/` 下、同一块盘：盘挂了、目录被误删、或备份线程自己写坏，
+两份一起没。`live/offsite.py` 负责把**已校验过的 zip** 再复制到第二份物理位置。
+只搬 zip，不碰 `config/`（不扩散密钥）。
+
+```
+python -m live.offsite --set-dest "<另一块盘/网络路径>"   # 写 config/offsite.json 并启用
+python -m live.offsite --now                              # 立即同步一次
+python -m live.offsite --status                           # 看各账户有几份、最新哪天
+```
+
+`config/offsite.json` 只存一个目标路径字符串，被 `.gitignore` 忽略，不进仓库。
+没配目标时同步静默跳过，不影响面板启动。
+
+行为约束：源 zip 先 `testzip()`，坏包不扩散；目标侧用 **sha256** 比对而非 mtime
+（同步盘、手工拷贝、解压都会改 mtime）；tmp + `os.replace` 原子写，同步到一半断电
+不会留下假 zip；目标侧同样保留最近 14 份，且**只删自己生成的 `YYYY-MM-DD.zip`**，
+不碰目标目录里的任何别的东西。失败只写 `data/logs/offsite.jsonl`，绝不抛异常挡住做单。
+
+调度不自己起线程：`backup.start_daily()` 的 30 分钟循环后面挂了一次同步（面板开着就跑）；
+面板没开时靠外部调度每日调一次 `--now` 兜底。两者都幂等，重复跑只会 skipped。
+**判断异地要用物理介质**：同一块 SSD 上的 C: / D: 分区不算，只有不同硬盘、
+可移动盘或网络路径才算。
+
+局限：目标介质拔掉期间是保护空窗，回来跑一次 `--now` 会补齐（全量比对源 zip，
+没有增量游标，不会漏）；盘符若被别的设备占用，同步会往那台设备写 zip——不含密钥，
+但账本内容会落到别的介质上。异地 zip 就是标准 zip，可直接解压，
+也可用 `live.backup --restore` 走正式恢复流程。
+
 ## 十、它做不到什么
 
 写在这里，免得你抱着错误预期用它。
