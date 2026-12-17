@@ -2,6 +2,79 @@
 
 版本号的唯一来源是仓库根 `app_version.py` 的 `APP_VERSION`（构建/发版脚本与安装脚本都从它派生）。
 
+## v1.5.40 — 2026-12-17
+
+<!-- notes -->
+**升级失败了，软件不会再「消失」。**
+
+以前点「立即升级并重启」，如果安装程序没起来，程序照样退出，
+屏幕上停在「正在退出…」，新版也没装上。现在会明确回显失败原因，
+留在当前版本继续用，还能重试。
+
+进入软件时会自动检查新版本（仅安装版、后台静默，不下载不安装）。
+检查失败、网络不通、GitHub 限流一律照常用原版本，不弹窗、不卡启动。
+上次升级没装成，下次启动会在「检查更新」按钮上留一句提示。
+
+这次没有新按钮，改的是异常处理和可观测性。
+<!-- /notes -->
+
+### 进入软件自动检查更新 + 失败降级（commit e65bd63）
+
+**先说清现状**：`dashboard.main` 尾部本来就有 `start_check()`（仅
+`appdirs.is_frozen()` 时），前端 `startupUpdateCheck` 也会调
+`/api/app/update/check`。检查链路自身早就在吞异常（`fetch_latest` 不抛、
+`_run_quiet` 有最后防线）。所以"自动检查"不是新功能，**"更新失败"这一侧
+才是真缺口**，这一轮补的是闭环不是开关。
+
+三个真问题：
+
+1. 升级动作发出后没有结果判定。Setup 失败、被取消、中途断电，用户只能自己发现。
+2. `_post_update_apply` 先 `_QUITTING.set()` 再 `spawn_setup_then_quit()`，
+   Popen 抛错时进程照退 → 程序消失、新版没装、屏幕上还停在「正在退出…」。
+3. 前端 `applyUpdate` 把「fetch 断开（预期退出）」和「后端 500」混在一个
+   catch 里，任何失败都不回显。
+
+实现：
+
+- `updater.auto_check_on_start()` 作为启动唯一入口：`cleanup_stale()` →
+  `_resolve_pending()` → 仅 `ui_mode() == "full"` 起异步检查（不再用
+  `is_frozen()` 粗判）。**任何异常全吞、降级返回 `ok=True`**，含义是
+  "没挡住启动"而非"检查成功"。
+- `data/logs/update.jsonl` 记 `startup_check / startup_error /
+  upgrade_spawned / upgrade_ok / upgrade_failed / pending_write_failed`；
+  写日志失败自己也吞。
+- **pending.json 凭据**：`spawn_setup_then_quit` 在 Popen 成功后才写
+  （目标版本从安装包文件名抠，抠不到退回 `check.latest`）；下次启动
+  `_resolve_pending()` 按 **`APP_VERSION == pending.to`** 判成败——版本号
+  编译进 exe，比查安装日志或注册表可靠。判完即清。失败**不回滚、不重装**，
+  原版本继续用，结论进 `snapshot()["last_upgrade"]` 供界面回显。
+- `dashboard._post_update_apply`：spawn 失败 → `_QUITTING.clear()` + 500
+  「已继续使用当前版本 vX」，不退出。
+- `app-exit.js`：`applyUpdate` 读响应状态，非 ok 回显后端原话 + 「重试升级」；
+  `startupUpdateCheck` 把上次升级失败写进 `#appUpdate` 的 title，不弹窗、
+  不自动重试下载。
+
+**边界（别误以为做了无人值守升级）**：只自动检查，不自动下载/安装——
+自动装会自己关掉用户正在用的软件，失败代价比"没更新"大。Setup 真装到一半
+失败后「自动重启旧版」没做，那要改 `.iss` 安装链并真跑 Setup 才能验，
+现在靠下次启动判定 + 明确回显兜底。
+
+验收：`tests/test_update_startup.py` 16 例（非 full 跳过、各类异常降级、
+pending 成功/失败/坏 JSON、target_version、Popen 失败不写 pending、
+dashboard 失败分支 clear `_QUITTING`、前端文案）；全量 1578 项
+（第一次闪过一次本地 socket 偶发 `ConnectionAbortedError 10053`，复跑全绿）、
+ruff passed、体检 FAIL 0。面板冒烟（9100 --no-live）：progress 带
+`last_upgrade` 字段、mode=source 时静默跳过检查、退出 `ok:true / count=0`
+无残留。
+
+### 发版说明
+
+`e65bd63` 紧随 v1.5.39 发版之后，是当天第四个提交。发版前 `gh release list`
+确认线上最新 v1.5.39、v1.5.40 未占用，Delta 基线 1.5.39 快照在；
+bump + 段落 + notes 后先 push 再发版，确保 tag 落在正确提交。
+**这次交付的改动必须进安装版才有意义**：源码态 `ui_mode()` 是 source，
+自动检查会静默跳过。
+
 ## v1.5.39 — 2026-12-17
 
 <!-- notes -->
