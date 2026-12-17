@@ -180,6 +180,20 @@
     border: 1px solid var(--border-hi); color: var(--muted);
   }
   .sig-tags span.bad { color: #ffb4a8; border-color: rgba(255,107,107,.4); }
+  /* 下单前风险读数：一行主数字 + 一行合计，别把弹窗撑长（更新弹窗被日志
+     顶出视口那次教训）。风险警示用 --bad/--warn，不引第二套配色。 */
+  .sig-risk {
+    margin-top: 9px; padding: 7px 10px; border-radius: var(--r-md);
+    background: rgba(255,255,255,.04); border: 1px solid var(--border-hi);
+  }
+  .sig-risk-main { display: flex; align-items: baseline; gap: 8px; font-variant-numeric: tabular-nums; }
+  .sig-risk-main .k { font-size: var(--fs-2); color: var(--dim); flex: none; }
+  .sig-risk-main .v { font-size: var(--fs-5); font-weight: 700; color: var(--bad); }
+  .sig-risk-main .v.warn { color: var(--warn); }
+  .sig-risk-main .pct { font-size: var(--fs-3); color: var(--warn); }
+  .sig-risk-main .pct.na { color: var(--dim); }
+  .sig-risk-total { margin-top: 3px; color: var(--muted); }
+  .sig-risk-total.warn { color: var(--gold-lit); }
   .modal-sig .actions { flex: none; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
   /* 冷却中的入场信号：现在点同意也会被 can_open(direction) 以 void_state
      拦下。用金色警示（同 .cost）而不是灰色 hint —— 这是一条"这张卡现在

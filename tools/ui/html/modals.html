@@ -41,6 +41,17 @@
           </div>
         </div>
         <div class="sig-tags" id="sigTags"></div>
+        <!-- 下单前风险读数（2026-12-18）：数字全由后端算好，和持仓面板「最坏 −100.20」
+             同一把尺；分母是净入金。只在开仓信号显示——平仓那一键是"平掉"，
+             写"这一手最坏亏多少"语义是反的。 -->
+        <div class="sig-risk hidden" id="sigRisk">
+          <div class="sig-risk-main">
+            <span class="k">这一手最坏</span>
+            <span class="v mono" id="sigRiskWorst">—</span>
+            <span class="pct mono" id="sigRiskPct">—</span>
+          </div>
+          <div class="sig-risk-total mini" id="sigRiskTotal"></div>
+        </div>
       </div>
       <div class="sig-sec">
         <b>大模型判断</b>

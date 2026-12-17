@@ -5937,6 +5937,80 @@ def _manual_risk_usd(cfg, sh: dict, sl: float) -> float | None:
         return None
 
 
+def _signal_risk(cfg: Cfg, sig: dict, state: dict, ledger: dict,
+                 login=None) -> dict | None:
+    """开仓确认弹窗的「下单前风险读数」——同一把风险尺的第一格。
+
+    口径不许分叉：
+      · 价距↔金额只走 `price_dist_of` / `_sl_price_for` / `_pnl_at_price`，
+        和持仓面板「最坏 −100.20」、复盘的 R 倍数同源；
+      · 分母只走 `journal.net_deposits`（净入金，和 `stats._roi` 同一个存量本金）。
+    它**不是收益率**：风险占比取绝对值，回答"最多亏掉本金的几个点"。
+
+    纯本地读：state + 手工单影子 + 账本，不碰 MT5、不写任何文件。
+    平仓信号返回 None：那一键是"平掉"，写"这一手最坏亏多少"语义是反的。
+
+    影子洞已在 2026-11-18/20 补掉（程序持仓期间手工单照样推进影子、
+    `skip_ticket` 剔除程序自己那笔），所以合计敞口不需要再读一次 MT5。
+    """
+    if str(sig.get("kind")) != "entry":
+        return None
+    from live.journal import net_deposits
+
+    direction = int(sig.get("direction") or 1)
+    price = float(sig.get("price") or 0.0)
+    lots = float(getattr(cfg, "lots", 0) or 0)
+    pos = {"direction": direction, "price_open": price, "lots": lots}
+    # 这一手的硬止损价：程序成交后会按同一个 price_dist_of 挂到券商端。
+    sl = _sl_price_for(cfg, pos)
+    worst = _pnl_at_price(cfg, pos, sl) if sl > 0 and price > 0 else None
+    # sl_usd=0（显式关掉硬止损）或价距算不出时给 None；
+    # 绝不写 0 冒充"打止损刚好不亏"——那是最坏的一种谎。
+    capital = net_deposits(ledger or {})
+    pct = (round(abs(worst) / capital * 100, 2)
+           if worst is not None and capital > 0 else None)
+
+    # ---- 现有持仓的合计敞口 ----
+    own = state.get("position")
+    own_ticket = int((own or {}).get("ticket") or 0)
+    parts: list[float] = []
+    count = 0
+    unknown = False
+    if isinstance(own, dict):
+        count += 1
+        own_sl = _sl_price_for(cfg, own)   # 保本后仍按硬止损价，宁可保守
+        r = _pnl_at_price(cfg, own, own_sl) if own_sl > 0 else None
+        if r is None:
+            unknown = True
+        else:
+            parts.append(r)
+    for key, sh in (_load_manual_shadow(login) or {}).items():
+        if not isinstance(sh, dict):
+            continue
+        if own_ticket and int(key or 0) == own_ticket:
+            continue    # 升级前遗留的同 ticket 影子，别把程序自己的仓双算
+        count += 1
+        r = _manual_risk_usd(cfg, sh, float(sh.get("sl") or 0.0))
+        if r is None:
+            unknown = True
+        else:
+            parts.append(r)
+
+    # count=0 时 0.0 是"确实没有其他持仓"，不是"算不出来"。
+    open_worst = round(sum(parts), 2) if parts else (None if count else 0.0)
+    # 有仓但没挂止损 → 合计只是下限；前端要写"至少"，百分比不给假精度。
+    total = (round(worst + float(open_worst), 2)
+             if worst is not None and open_worst is not None else None)
+    total_pct = (round(abs(total) / capital * 100, 2)
+                 if total is not None and capital > 0 and not unknown else None)
+    return {
+        "worst": worst, "capital": capital, "pct": pct,
+        "open_count": count, "open_worst": open_worst,
+        "total": total, "total_pct": total_pct,
+        "unknown": bool(unknown),
+    }
+
+
 def _manual_sl_row(cfg, sh: dict, sl_from: float, sl_to: float,
                    now: int) -> dict:
     """手工单改止损的流水行。
@@ -6525,6 +6599,22 @@ def summary(login: int | str | None = None, recent: int = 30) -> dict:
     if isinstance(manual_pos, dict):
         manual_pos["label"] = _lbl_of(manual_pos.get("ticket"))
 
+    # ---- 下单前风险读数（2026-12-18）----
+    # 只挂在**返回给面板的副本**上：state 里那条 pending_signal 一个字不改，
+    # 弹窗展示用的数字不进账本、不进任何出场判定。
+    # 任何异常都不能拖垮 /api/autotrade：面板每秒轮询，接口挂掉比少一行读数严重。
+    sig_risk = None
+    if signal_now:
+        try:
+            _risk_cfg = Cfg(**{k: v for k, v in saved_cfg.items()
+                               if k in Cfg.__dataclass_fields__})
+        except (TypeError, ValueError):
+            _risk_cfg = _defaults
+        try:
+            sig_risk = _signal_risk(_risk_cfg, signal_now, state, ledger, login)
+        except Exception:  # noqa: BLE001
+            sig_risk = None
+
     return {
         "ok": True,
         "running": running and not stale,
@@ -6665,7 +6755,8 @@ def summary(login: int | str | None = None, recent: int = 30) -> dict:
         "pending_signal": (
             {**signal_now, "remain_sec": max(0, int(signal_now.get("expires_at") or 0)
                                              - int(time.time())),
-             "cool_left": signal_cool_left(state, signal_now)}
+             "cool_left": signal_cool_left(state, signal_now),
+             "risk": sig_risk}
             if signal_now else None),
         # 倒计时基准用服务端时钟：客户端时钟偏几分钟的话，弹窗会显示负秒数。
         "server_ts": int(time.time()),

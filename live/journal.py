@@ -366,6 +366,20 @@ def _append_ledger(new_deals: list[dict], login: int | str | None = None) -> Non
             fh.write(json.dumps(d, ensure_ascii=False) + "\n")
 
 
+def net_deposits(ledger: dict) -> float:
+    """净入金（入金 − 出金）——收益率与风险占比共用的**本金分母**。
+
+    type=2 是入金/出金/利息调整；按符号拆分，出金不算亏损。
+    这是唯一出口：`sync()` / `collect_offline()` / 下单前风险读数都从这里取，
+    三处各写一遍 gross_in − gross_out 迟早漂成三个分母。
+    """
+    gross_in = sum(d["profit"] for d in ledger.values()
+                   if d["type"] == TYPE_BALANCE and d["profit"] > 0)
+    gross_out = -sum(d["profit"] for d in ledger.values()
+                     if d["type"] == TYPE_BALANCE and d["profit"] < 0)
+    return round(gross_in - gross_out, 2)
+
+
 def sync(days: int = 365, login: int | str | None = None, allow_launch: bool = False) -> SyncResult:
     """拉最近 days 天的成交，增量并入**当前账户**的本地账本。
 
@@ -388,18 +402,18 @@ def sync(days: int = 365, login: int | str | None = None, allow_launch: bool = F
     merged = {**ledger, **{d["ticket"]: d for d in fresh}}
     trades = build_trades(list(merged.values()))
 
-    # 资金流水：type=2 是入金/出金/利息调整。按符号拆分，
-    # 净入金才是计算收益率的正确分母（出金不算亏损）。
+    # 资金流水：type=2 是入金/出金/利息调整。净入金才是收益率/风险占比
+    # 的正确分母（出金不算亏损），口径统一走 net_deposits()。
+    net_capital = net_deposits(merged)
     gross_in = sum(d["profit"] for d in merged.values() if d["type"] == TYPE_BALANCE and d["profit"] > 0)
     gross_out = -sum(d["profit"] for d in merged.values() if d["type"] == TYPE_BALANCE and d["profit"] < 0)
-    net_capital = gross_in - gross_out
 
     _write_daily(trades, net_capital, login)
     return SyncResult(
         deals_total=len(merged),
         deals_new=len(fresh),
         trades=len(trades),
-        deposits=round(net_capital, 2),
+        deposits=net_capital,
         gross_in=round(gross_in, 2),
         gross_out=round(gross_out, 2),
         window_days=days,
@@ -617,7 +631,7 @@ def collect_offline(login: int | str) -> dict:
         from live.stats import compute as stats_compute
 
         plans = initial_plans(key)
-        _stats = stats_compute(trades, acct, round(gross_in - gross_out, 2), flows)
+        _stats = stats_compute(trades, acct, net_deposits(ledger), flows)
         scoring = scoring_compute(_stats, quality, trades, plans=plans)
     except Exception as exc:  # noqa: BLE001
         plans = {}
@@ -628,7 +642,7 @@ def collect_offline(login: int | str) -> dict:
     try:
         from live.sessions import build as build_sessions
 
-        sessions = build_sessions(trades, flows=flows, deposits=round(gross_in - gross_out, 2),
+        sessions = build_sessions(trades, flows=flows, deposits=net_deposits(ledger),
                                   plans=plans)
     except Exception:  # noqa: BLE001
         sessions = []
@@ -646,11 +660,11 @@ def collect_offline(login: int | str) -> dict:
         "sessions": sessions,
         "sync": asdict(SyncResult(
             deals_total=len(ledger), deals_new=0, trades=len(trades),
-            deposits=round(gross_in - gross_out, 2),
+            deposits=net_deposits(ledger),
             gross_in=round(gross_in, 2), gross_out=round(gross_out, 2),
             login=key,
         )),
-        "deposits": round(gross_in - gross_out, 2),
+        "deposits": net_deposits(ledger),
         "account_daily": paths.read_json(key, "account_daily.json", []) or [],
         "daily": daily.get("days") or [],
         "updated_at": int(time.time()),

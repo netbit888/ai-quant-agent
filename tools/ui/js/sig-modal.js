@@ -136,6 +136,51 @@ function sigFmtTags(sig) {
   });
 }
 
+/* 下单前风险读数（2026-12-18）：数字全由后端 `_signal_risk` 算好，
+   前端只显示、不许再除一遍——口径不许分叉。
+   只在开仓信号显示；平仓那一键是"平掉"，写最坏亏损语义是反的。 */
+function sigRenderRisk(sig) {
+  const box = $('sigRisk');
+  if (!box) return;
+  const r = sig.risk;
+  if (sig.kind === 'exit' || !r) { box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  const w = $('sigRiskWorst'), p = $('sigRiskPct'), t = $('sigRiskTotal');
+  if (r.worst == null) {
+    // sl_usd=0（显式关掉硬止损）或算不出：写清"没有下限"，绝不写 0 冒充不亏
+    w.textContent = '无硬止损';
+    w.className = 'v mono warn';
+  } else {
+    w.textContent = money(r.worst);
+    w.className = 'v mono';
+  }
+  if (r.pct == null) {
+    p.textContent = '—';
+    p.className = 'pct mono na';
+    p.title = '分母是净入金（入金 − 出金）；没有净入金记录或没挂硬止损时不显示';
+  } else {
+    p.textContent = '占本金 ' + fmt(r.pct, 2) + '%';
+    p.className = 'pct mono';
+    p.title = '分母 = 净入金 ' + fmt(r.capital, 2) + '（和收益率同一个本金）';
+  }
+  if (!r.open_count) {
+    t.className = 'sig-risk-total mini';
+    t.textContent = '当前无其他持仓';
+    return;
+  }
+  const total = r.total == null ? null : money(r.total);
+  const head = `已有 ${r.open_count} 笔持仓`;
+  if (r.unknown) {
+    t.className = 'sig-risk-total mini warn';
+    t.textContent = head + ' · 部分仓没挂止损，合计敞口未知'
+      + (total ? '（至少 ' + total + '）' : '');
+  } else {
+    t.className = 'sig-risk-total mini';
+    t.textContent = head + ' · 合计最坏 ' + (total == null ? '—' : total)
+      + (r.total_pct != null ? ' · 占本金 ' + fmt(r.total_pct, 2) + '%' : '');
+  }
+}
+
 function sigShow(sig) {
   const isExit = sig.kind === 'exit';
   const dir = Number(sig.direction) > 0 ? 1 : -1;
@@ -179,6 +224,7 @@ function sigShow(sig) {
   $('sigPriceLab').textContent = sig.price == null ? '' : `触发价 ${fmt(sig.price, 3)}`;
 
   sigFmtTags(sig);
+  sigRenderRisk(sig);
 
   // 大模型判断 = 它自己的原话 + p_up。原话最能看出它到底在赌什么。
   $('sigModel').textContent = (sig.reason || '（模型没给理由）');
