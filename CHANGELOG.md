@@ -2,6 +2,81 @@
 
 版本号的唯一来源是仓库根 `app_version.py` 的 `APP_VERSION`（构建/发版脚本与安装脚本都从它派生）。
 
+## v1.5.41 — 2026-12-17
+
+<!-- notes -->
+**手工单现在能看到「早在哪」了。**
+
+以前平仓只有一句「跑得早」加几个数字，结论有了，价格怎么走的看不见。
+现在决策流里带浮盈记录的单子多一个「路径」按钮，点开是一张克制的小图：
+浮盈折线、开仓 / 峰值 / 平仓三个点、峰值到平仓的落差虚线，读数在下面一行。
+
+只记真实观测到的浮盈，不拿 K 线重建、不合成老单。升级前的单如实写「这笔没有浮盈路径记录」。
+
+顺手做了减法：复盘台把滚动期望、每日余额快照、分品种、分星期四张低样本噪声卡收进折叠层，默认闭合，让本场复盘和单笔证据占首屏。
+<!-- /notes -->
+
+### 单笔浮盈路径图（commit cf85e2f）
+
+**判断依据**：交易反思的最小闭环是「行情给了多少 → 我拿了多少 → 差在哪 →
+跨笔看是不是同一个错 → 下次改一条」。面板后三步都有（行为标记、分维度统计、
+下一场规则、本场备注），第一步是空的。手工单尤其薄——`desk-auto.js` 里只有
+`峰 +12.40 · 3.2× · 2.6R` 和一句 `_manual_close_verdict` 的判语，连详情链接
+都没有（挂上去会「找不到开仓记录」）。`manual_shadow.json` 只存
+peak/mae/t3/t5/sl0/risk0，没有浮盈序列。用户手动做单多，恰恰是证据最薄那侧。
+
+后端：
+
+- `_manual_shadow_sync` 每 3 秒推进影子时 append 一个真实观测 `[ts, fp]`；
+  `_MANUAL_FP_MAX = 240` 上限，隔点抽稀且首尾必留，非有限数一律不记。
+  新增 `_manual_fp_series(sh)` 做抽稀与坏值防护，不改 `_track_peak` 口径。
+- 平仓把 ≤80 点写进 `kind="manual_close"` 行的 `fp_series` 字段；「券商成交
+  没读到、盈亏未知」那条兜底行同样带上。字段随 `summary.recent` 走，后端不裁剪。
+- **不合成历史**：升级前的单没有逐点观测，界面如实说明，不用 K 线重建或
+  报价估算去造假数据。
+
+前端：
+
+- 新分片 `tools/ui/js/trade-path.js` + `tools/ui/css/trade-path.css`，
+  `index.html` 加两处 include；`modals.html` 加 `pathMask` 弹窗。
+- 复用 `drawArea` 原语体系，`viewBox` 与实际像素 1:1，画折线 + 开仓/峰值/
+  平仓三点 + 落差虚线 + 0 线；读数（`峰/平/落差/持仓时长/R`）在 SVG 外一行。
+  不加渐变、发光、动画、新配色，沿用 `base.css` token 与 `tabular-nums`。
+- `desk-auto.js` 只在真有 `fp_series` 的行给「路径」按钮，避免造出空弹窗。
+- **浏览器实测抓到并修掉一个真问题**：SL 基线 `risk0=-100.20` 一开始进了 Y
+  值域，把 0~12.4 的浮盈压成贴顶平线。改成 SL 不进值域、只在落窗内画线，
+  绝对额进读数行；折线 y 跨度从压扁变 132px。
+
+### 复盘台减法（commit cf85e2f）
+
+`view-review.html` 把 `chartRolling` / `chartBalance` / `rowsSym` / `rowsWeek`
+四张卡**原地**包进 `<details class="rev-fold">`（`live.css` 加样式），默认闭合。
+XAUUSD 单品种、几十笔样本下，「分星期/分品种/账户余额每日快照/滚动期望」
+是把噪声包装成正式卡片。分组 id、文档顺序、`revNav` 六按钮与滚动高亮一律不动。
+
+### 顺带修的两处既有测试基础设施缺口（commit cf85e2f）
+
+- `tools/smoke_dashboard.js` 假 DOM 缺 `requestAnimationFrame` 垫片，冒烟脚本
+  以前根本跑不起来；补 `global.requestAnimationFrame` / `cancelAnimationFrame`。
+- 「窗口样本不足」断言硬取 `windows[0]`，实际渲染窗口是 `qualKey='20n'`，
+  前提取错导致误报；改成按 `qualKey` 找对应窗口。护栏本身没错。
+
+### 验收
+
+`tests/test_trade_path.py` 14 例（序列长度/坏值/抽稀/落行/分片 include/
+无装饰/详情折叠/SL 不进值域等）。全量 1592 项绿、ruff passed、ui_lint passed、
+体检 FAIL 0、`node tools/smoke_dashboard.js` 全通过。playwright-core + 无头
+Edge 实点弹窗：8 点折线、2 标记点、落差虚线、viewBox 674×200、无 pageerror；
+4 个折叠层默认闭合。面板 `--port 9100 --no-live --no-launch --no-open` 冒烟后
+官方端点退出 `count=0`，端口关闭、state 未动（53/22/15.93）、git 干净。
+
+### 发版说明
+
+`cf85e2f` 与 `7470418`（README「应用内更新」一节）在 v1.5.40 之后。README 不进
+安装包，故本次交付的代码变更主要是路径图那套分片与 `live/autotrade.py`。
+发版前 `gh release list` 确认线上最新 v1.5.40、v1.5.41 未占用，Delta 基线
+1.5.40 快照在；bump + 段落 + notes 后先 push 再发版。
+
 ## v1.5.40 — 2026-12-17
 
 <!-- notes -->
