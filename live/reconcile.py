@@ -15,13 +15,15 @@
 读起来像"这套系统赚的"，实际绝大部分来自手工单。所以这里只做两件事：
 把总盈亏**拆开**，再把差额**说清楚**。绝不为了"对得上"去改任何一套口径。
 
-另有一条不能含糊的：账本 `profit` 不含点差（点差做进成交价里），成本由
-`live/cost.py` 按实测规格补算。所以成本**另列**，不参与加总，硬减进去
-凑不平反而是假账。
+  另有一条不能含糊的：账本 `profit` 不含点差（点差做进成交价里），成本由
+  `live/cost.py` 优先按 `live/spreads.py` 的逐笔实测点差补算，没程序记录的
+  历史单与手工单才回落规格表。所以成本**另列**，不参与加总，硬减进去
+  凑不平反而是假账。构成卡另给逐笔明细，回答「这个数是实测还是估的」。
 """
 
 from __future__ import annotations
 
+from live import spreads
 from live.cost import cost_summary
 from live.storage import load_state
 
@@ -46,7 +48,7 @@ def build(info: dict, stats: dict, login: int | str | None = None) -> dict:
     ledger = _part(closed)
     prog = _part(ai)
     hand = _part(manual)
-    cost = stats.get("cost") or cost_summary(closed)
+    cost = stats.get("cost") or cost_summary(closed, login=login)
 
     # 程序账本：只读 state 的累计计数器，不扫流水（面板每 3 秒要一次）
     state = load_state(login)
@@ -82,6 +84,15 @@ def build(info: dict, stats: dict, login: int | str | None = None) -> dict:
             "spread_usd": cost.get("spread_usd"),
             "fee_usd": cost.get("fee_usd"),
             "spread_unknown": bool(cost.get("spread_unknown")),
+            "spread_source": cost.get("spread_source"),
+            "measured_trades": cost.get("measured_trades"),
+            "partial_trades": cost.get("partial_trades"),
+            "estimated_trades": cost.get("estimated_trades"),
+            "unknown_trades": cost.get("unknown_trades"),
+            "measured_usd": cost.get("measured_usd"),
+            "estimated_usd": cost.get("estimated_usd"),
+            # 逐笔下钻：只读，最多 100 笔，最近平仓的在前
+            "breakdown": spreads.breakdown(closed, login),
         },
         "program": program,
         "gap": {"trades": gap},
@@ -91,7 +102,7 @@ def build(info: dict, stats: dict, login: int | str | None = None) -> dict:
         "notes": [
             "复盘台盈亏 = 券商账本按成交重建，含程序单与手工单；AI 做单战绩只记 AI 线程自己下的单。",
             "笔数对不上是口径不同，不是账本缺数据：券商账本按 position_id 合并成交，程序账本按平仓行计数。",
-            "点差/费用按实测规格补算，账本 profit 不含它，所以成本另列、不参与加总。",
+            "点差优先按开/平仓逐笔实测补算，没程序记录的历史单与手工单回落规格表；账本 profit 不含它，所以成本另列、不参与加总。",
             "收益率分母固定为净入金（存量本金），不随上方时间范围变化。",
         ],
     }

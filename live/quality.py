@@ -162,7 +162,8 @@ def _pick(closed: list[dict], window: dict, now: int) -> tuple[list[dict], list[
     return cur, prev
 
 
-def _metrics(rows: list[dict], risk_unit: float) -> dict:
+def _metrics(rows: list[dict], risk_unit: float,
+             login: int | str | None = None) -> dict:
     n = len(rows)
     if n == 0:
         return {
@@ -195,6 +196,10 @@ def _metrics(rows: list[dict], risk_unit: float) -> dict:
                 "spread_usd": 0.0, "fee_usd": 0.0, "total_usd": 0.0,
                 "per_trade_usd": 0.0, "gross_abs": 0.0, "cost_pct": None,
                 "spread_unknown": False, "symbols": [],
+                "spread_source": "none", "measured_trades": 0,
+                "partial_trades": 0, "estimated_trades": 0,
+                "unknown_trades": 0, "measured_usd": 0.0,
+                "estimated_usd": 0.0,
             },
             "freq": {"days": 0, "median_trades": None, "hi_mean": None, "lo_mean": None, "corr": None},
         }
@@ -256,7 +261,7 @@ def _metrics(rows: list[dict], risk_unit: float) -> dict:
         "sl_ci": wilson_ci(n_sl, n),
         "tp_ci": wilson_ci(n_tp, n),
         "reason_net": _reason_net(rows),
-        "cost": cost_summary(rows),
+        "cost": cost_summary(rows, login=login),
         "freq": _freq(rows),
     }
 
@@ -315,8 +320,9 @@ def rolling_expectancy(trades: list[dict], span: int = 20) -> list[dict]:
     return out
 
 
-def compute(trades: list[dict], now: int | None = None) -> dict:
-    """所有窗口的近期质量快照。"""
+def compute(trades: list[dict], now: int | None = None,
+            login: int | str | None = None) -> dict:
+    """所有窗口的近期质量快照。`login` 只用于定位逐笔点差账本。"""
     now = int(now or time.time())
     closed = _closed(trades)
     if not closed:
@@ -326,8 +332,8 @@ def compute(trades: list[dict], now: int | None = None) -> dict:
     windows = []
     for spec in WINDOWS:
         cur_rows, prev_rows = _pick(closed, spec, now)
-        cur = _metrics(cur_rows, unit)
-        prev = _metrics(prev_rows, unit)
+        cur = _metrics(cur_rows, unit, login)
+        prev = _metrics(prev_rows, unit, login)
         windows.append(
             {
                 "key": spec["key"],

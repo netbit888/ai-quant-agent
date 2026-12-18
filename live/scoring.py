@@ -444,7 +444,7 @@ if __name__ == "__main__":
         print("读取失败:", info.get("error"))
         raise SystemExit(1)
     st = stats_compute(info["trades"], info["account"], info["deposits"], info.get("flows"))
-    q = quality_compute(info["trades"])
+    q = quality_compute(info["trades"], login=info.get("login"))
     res = compute(st, q, info["trades"], plans=info.get("plans"))
 
     print(f"综合等级：{res['grade']}（{grade_text(res['grade'])}）  参考分 {res['score']}")

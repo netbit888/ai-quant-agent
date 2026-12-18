@@ -152,6 +152,7 @@ from live.ta import (  # noqa: F401  （重新导出：老路径 autotrade._atr 
     visible_bars,
 )
 
+from live import spreads
 from live.units import (  # noqa: F401  （重新导出：老路径 autotrade._degrade / _digits 继续可用）
     _DEGRADE_INTERVAL,
     _DEGRADE_SEEN,
@@ -246,6 +247,8 @@ def _book_close(state: dict, pos: dict, pnl: float, now: int, *,
                 source: str | None, reason: str | None,
                 held_sec: int | None = None,
                 dry_run: bool | None = None,
+                bid: float | None = None, ask: float | None = None,
+                symbol: str | None = None,
                 login=None) -> dict:
     """一笔平仓的**唯一记账出口**：更新计数器、清仓位、返回 close 行。
 
@@ -268,6 +271,10 @@ def _book_close(state: dict, pos: dict, pnl: float, now: int, *,
 
     `source` 决定计数分桶：硬止损 = 入场方向错了；保本止损 = 方向对过但没吃到。
     混在一起就再也分不开「入场不行」和「出场没拿够」。
+
+    逐笔真实点差的平仓半边也在这里记：这是三条平仓路径的唯一出口，
+    放在别处必然漏一条。拿不到报价就只留开仓那半边（成本标 partial），
+    绝不拿别的交易的点差来填。
     """
     # 平仓发起方落到 pos 上，`queue_review` 靠它决定这条教训归出场端还是两端
     # （见 `_FORCED_EXIT_SOURCES`）。2026-11-10 那笔券商端保本止损：仓位在终端
@@ -275,6 +282,18 @@ def _book_close(state: dict, pos: dict, pnl: float, now: int, *,
     # scope 停在 exit、src 为空——「这个位置当初就不该开」永远进不了入场提示词。
     # 放在这里而不是各调用点：路一共有三条，漏一条就静默归错域。
     pos["exit_source"] = source or ""
+    if bid is not None and ask is not None:
+        sym = symbol
+        if not sym:
+            try:
+                rec = spreads.load(login).get(int(pos.get("ticket") or 0)) or {}
+                sym = (rec.get("open") or {}).get("symbol")
+            except (TypeError, ValueError):
+                sym = None
+        if sym:
+            spreads.record("close", pos.get("ticket"), bid, ask, sym,
+                           ts=now, login=login,
+                           dry_run=bool(dry_run) or bool(pos.get("dry_run")))
     held = (int(held_sec) if held_sec is not None
             else int(now) - int(pos.get("opened_at") or now))
     state["closed"] = int(state.get("closed") or 0) + 1
@@ -2776,7 +2795,8 @@ def _tick_body(cfg: Cfg, login, now: int,
         source, why = _gone_source(pos, None if fills is None else fills["reason"])
         # 计数 / 清仓位 / close 行统一走 _book_close：这条路上的单子以前不带
         # peak_pnl/peak_ts/plan/atr，于是"人工平仓的单子在 ATR 统计里不存在"。
-        row = _book_close(state, pos, pnl, now, source=source, reason=why)
+        row = _book_close(state, pos, pnl, now, source=source, reason=why,
+                          bid=bid, ask=ask, symbol=cfg.symbol, login=login)
         row["exit_price"] = round(float(exit_price), 5)
         # 这一笔的盈亏是券商成交还是报价估的，落盘留着。以后怀疑"记账不对"时
         # 先看这个字段，不用再去反推。
@@ -3058,7 +3078,8 @@ def _tick_body(cfg: Cfg, login, now: int,
         row = _book_close(state, pos, pnl, now,
                           source=decision.get("source"),
                           reason=decision.get("reason"),
-                          held_sec=held_sec, dry_run=cfg.dry_run)
+                          held_sec=held_sec, dry_run=cfg.dry_run,
+                          bid=bid, ask=ask, symbol=cfg.symbol, login=login)
         row["exit_price"] = round(float(exit_price), 5)
         row["pnl_src"] = pnl_src
         if res.get("already_closed"):
@@ -3552,6 +3573,12 @@ def _tick_body(cfg: Cfg, login, now: int,
     state["trades"] = int(state.get("trades") or 0) + 1
     state["last_open_ts"] = now
     state["last_tick_ts"] = now
+
+    # 逐笔真实点差的开仓半边：用本轮报价（send_open 内部会再读一次 tick，
+    # 相差几十毫秒），不额外发交易请求、不动执行层。纸面单没有真实成交，
+    # 不记账本；ticket 用同一个 order 号，与券商 deal 的 position_id 对齐。
+    spreads.record("open", ticket, bid, ask, cfg.symbol,
+                   ts=now, login=login, dry_run=cfg.dry_run)
 
     row = {
         "ts": done_ts, "kind": "open", "ticket": ticket, "direction": direction,
@@ -5351,7 +5378,8 @@ def close_all(cfg: Cfg, login=None, symbol_only: bool = False,
             # 清仓也走同一个记账出口。以前这里少 peak_pnl/peak_ts/plan/atr，
             # 于是"面板清仓的单子"在按打法 / ATR 倍数的统计里整批消失。
             row = _book_close(state, pos, pnl, now, source=source, reason=why_txt,
-                              dry_run=is_paper)
+                              dry_run=is_paper, bid=bid, ask=ask,
+                              symbol=cfg.symbol, login=login)
             row["exit_price"] = round(float(exit_price), 5)
             row["pnl_src"] = "deal" if fills is not None else "quote"
             append_log(row, login)

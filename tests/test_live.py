@@ -1318,7 +1318,8 @@ class TestHoldFlagUsesRealCost(unittest.TestCase):
     def test_unknown_symbol_says_cost_missing(self):
         stats = compute(self._trades(symbol="FOOm"), {"balance": 1000}, 1000.0)
         flag = next(f for f in risk_flags(stats) if "持仓中位数" in f["title"])
-        self.assertIn("没有实测点差数据", flag["detail"])
+        self.assertIn("成本未计入", flag["detail"])
+        self.assertIn("既无逐笔实测点差", flag["detail"])
 
     def test_stats_exposes_cost_summary(self):
         s = compute(self._trades(), {"balance": 1000}, 1000.0)

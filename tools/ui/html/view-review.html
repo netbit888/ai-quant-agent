@@ -91,11 +91,17 @@
         <span class="mono" id="recLedgerTrades">—</span>
         <span class="mono v" id="recLedgerNet">—</span>
       </div>
-      <div class="rec-row rec-cost">
-        <span class="k">点差 + 费用 <span class="mini">另列，不参与加总</span></span>
-        <span class="mono"></span>
+      <div class="rec-row rec-cost rec-cost-link" onclick="openCostBreakdown()">
+        <span class="k">点差 + 费用 <span class="mini">另列，不参与加总 · 点开看逐笔</span></span>
+        <span class="mono mini" id="recCostSource">—</span>
         <span class="mono v" id="recCost">—</span>
       </div>
+    </div>
+    <!-- 成本下钻：币安式逐笔手续费。开/平仓的实测点差、成本与来源逐笔可查；
+         默认收起，不占首屏。来源标「规格估算」的笔是历史单或手工单。 -->
+    <div class="rec-cost-detail hidden" id="recCostDetail">
+      <div class="mini" id="recCostNote"></div>
+      <table><thead><tr><th>平仓时间</th><th>品种</th><th>开仓点差</th><th>平仓点差</th><th>成本</th><th>来源</th></tr></thead><tbody id="recCostRows"></tbody></table>
     </div>
     <div class="rec-compare">
       <span>AI 做单战绩（程序账本）</span>

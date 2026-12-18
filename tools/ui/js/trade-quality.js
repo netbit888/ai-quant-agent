@@ -113,8 +113,9 @@ function renderQuality(q) {
       : `${ci(c.tp_ci)} · ${reason('tp').trades} 笔 ${money(reason('tp').net)}${onlyEarner('tp')}`),
     proc('持仓中位数', mins(c.hold_median_min), lowS ? samp
       : cost.spread_unknown
-        ? `佣金/库存费 ${fmt(cost.fee_usd)} USD；无实测点差数据，点差成本未计入`
-        : `点差 ${fmt(cost.spread_usd)} + 费用 ${fmt(cost.fee_usd)} USD，占毛盈亏 ${fmt(cost.cost_pct, 1)}%`),
+        ? `佣金/库存费 ${fmt(cost.fee_usd)} USD；${cost.unknown_trades || 0} 笔无逐笔实测点差且无品种规格，这部分成本未计入`
+        : (`点差 ${fmt(cost.spread_usd)} + 费用 ${fmt(cost.fee_usd)} USD，占毛盈亏 ${fmt(cost.cost_pct, 1)}%`
+          + (cost.measured_trades ? `（${cost.measured_trades} 笔逐笔实测）` : '（规格估算）'))),
     proc('交易频率', fmt(c.trades_per_day, 1) + ' 笔/天', lowS ? samp
       : freq.days >= 4
         ? `高频日均 ${money(freq.hi_mean)} vs 低频日均 ${money(freq.lo_mean)}（${freq.days} 个交易日）`

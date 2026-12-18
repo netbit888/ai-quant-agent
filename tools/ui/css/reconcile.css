@@ -21,7 +21,7 @@
 
   .rec-grid { display: flex; flex-direction: column; }
   .rec-row {
-    display: grid; grid-template-columns: 1fr 92px 132px; align-items: baseline;
+    display: grid; grid-template-columns: 1fr 120px 132px; align-items: baseline;
     gap: var(--sp3); padding: var(--sp2) 0;
     border-bottom: 1px solid var(--border); font-size: var(--fs-4);
   }
@@ -35,6 +35,16 @@
   .rec-row.rec-total { border-top: 1px solid var(--border-hi); border-bottom: 0; font-weight: 500; }
   .rec-row.rec-cost .k, .rec-row.rec-cost .mono.v { color: var(--dim); }
   .rec-row.rec-cost .mono.v { font-size: var(--fs-4); }
+  .rec-row.rec-cost-link { cursor: pointer; }
+  .rec-row.rec-cost-link:hover .k { color: var(--info-lit); }
+
+  /* 成本逐笔下钻：默认收起，展开后仍走既有表格口径（数字右对齐、
+     tabular-nums、宽表自滚），不新增颜色与装饰。 */
+  .rec-cost-detail { margin-top: var(--sp3); padding-top: var(--sp3); border-top: 1px solid var(--border); }
+  .rec-cost-detail > .mini { color: var(--dim); margin-bottom: var(--sp2); line-height: 1.6; }
+  .rec-cost-detail table { width: 100%; overflow-x: auto; display: block; }
+  .rec-cost-detail th, .rec-cost-detail td { white-space: nowrap; }
+  .rec-cost-detail td.mono { text-align: right; font-variant-numeric: tabular-nums; }
 
   .rec-compare {
     display: flex; align-items: baseline; gap: var(--sp3); flex-wrap: wrap;

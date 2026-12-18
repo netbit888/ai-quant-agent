@@ -58,13 +58,18 @@ def quote_rate_of(spec: dict, price: float | None = None) -> float:
     return rate if rate > 0 else 1.0
 
 
-def spread_cost_usd(symbol: str | None, volume: float, price: float | None = None) -> float | None:
+def spread_cost_usd(symbol: str | None, volume: float, price: float | None = None,
+                    points: float | None = None) -> float | None:
     """一笔往返的点差成本（USD）。
-
     公式与 backtest/engine.py 的成本模型逐字对齐：
         spread_points × point × volume × contract_size ÷ quote_rate
     实盘账本的 profit 不含点差（券商把点差做进成交价），所以这个数只能
     按规格表估——估值用同一套公式，实盘和回测的成本口径才可比。
+
+    `points` 给定时改用**实测点差点数**（`live/spreads.py` 逐笔记录的
+    开/平仓 bid-ask 均值），其余量纲完全不变：换的只是那个点数，
+    这样实测成本与规格表估算可以放在同一张表里比，不会各算各的。
+    不给 points 时行为与以前一模一样，走规格表的 `spread`。
 
     未知品种返回 None，绝不返回 0.0：没数据不等于没成本，
     把「没测过点差」显示成「零成本」会直接误导仓位决策。
@@ -73,4 +78,8 @@ def spread_cost_usd(symbol: str | None, volume: float, price: float | None = Non
     if not spec or volume <= 0:
         return None
     rate = quote_rate_of(spec, price)
-    return spec["spread"] * spec["point"] * volume * spec["contract"] / rate
+    if points is None:
+        points = spec["spread"]
+    elif points <= 0:
+        return None
+    return points * spec["point"] * volume * spec["contract"] / rate

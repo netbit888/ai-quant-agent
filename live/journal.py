@@ -621,7 +621,7 @@ def collect_offline(login: int | str) -> dict:
     try:
         from live.quality import compute as quality_compute
 
-        quality = quality_compute(trades, now=as_of)
+        quality = quality_compute(trades, now=as_of, login=key)
     except Exception as exc:  # noqa: BLE001
         quality = {"empty": True, "error": f"{type(exc).__name__}: {exc}", "windows": [], "rolling": []}
 
@@ -716,7 +716,7 @@ def collect(days: int = 365, force: bool = False, allow_launch: bool = False) ->
             try:
                 from live.quality import compute as quality_compute
 
-                quality = quality_compute(trade_dicts, now=int(now))
+                quality = quality_compute(trade_dicts, now=int(now), login=login)
                 record_quality(quality, login)
             except Exception as exc:  # noqa: BLE001
                 quality = {"empty": True, "error": f"{type(exc).__name__}: {exc}", "windows": [], "rolling": []}

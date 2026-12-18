@@ -176,6 +176,9 @@ def compute(
     """
     closed = [t for t in trades if t.get("exit_time")]
     closed.sort(key=lambda t: t["exit_time"])
+    # 逐笔真实点差按账户隔离存；离线回看历史账户时 account 里带的 login
+    # 才是正确键，不能让它回落到「当前登录账户」。
+    login = (account or {}).get("login")
 
     if not closed:
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -186,7 +189,7 @@ def compute(
             "deposits": round(deposits, 2),
             "return_pct": None,
             "today": _today_payload(None, today, deposits),
-            "cost": cost_summary([]),
+            "cost": cost_summary([], login=login),
             "daily": [],
             "by_symbol": [],
             "by_direction": [],
@@ -337,8 +340,9 @@ def compute(
         # 收益率口径统一走 _roi：今日和累计、后端和前端都别自己再除一次。
         "return_pct": _roi(net, deposits),
         "account": account,
-        # 点差按实测规格表补算：账本 profit 不含点差，不补就等于成本记 0
-        "cost": cost_summary(closed),
+        # 点差优先按逐笔实测补算（账本 profit 不含点差），没记录的历史单
+        # 才回落规格表；不补就等于成本记 0
+        "cost": cost_summary(closed, login=login),
         "daily": daily,
         "equity": equity,
         "by_symbol": by_symbol,
@@ -494,8 +498,8 @@ def risk_flags(stats: dict) -> list[dict]:
         c = stats.get("cost") or {}
         if c.get("spread_unknown"):
             detail = (
-                f"持仓中位数只有 {hold} 分钟；部分品种没有实测点差数据，"
-                "成本未计入，先补 backtest/symbols.py 的规格再判断。"
+                f"持仓中位数只有 {hold} 分钟；{c.get('unknown_trades', 0)} 笔"
+                "既无逐笔实测点差、也无品种规格，成本未计入，先补数据再判断。"
             )
         elif c.get("cost_pct") is not None:
             detail = (

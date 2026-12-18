@@ -2,6 +2,33 @@
 
 版本号的唯一来源是仓库根 `app_version.py` 的 `APP_VERSION`（构建/发版脚本与安装脚本都从它派生）。
 
+## v1.5.45 — 2026-12-18
+
+<!-- notes -->
+**点差改成逐笔真实计算，可下钻到每一笔。**
+
+原先是按品种规格表的点差中位数估算，现在开仓与平仓那一刻各记一次真实 bid/ask，按 ticket 关联回券商账本，成本取两次点差的均值（买入按 ask、卖出按 bid，一笔往返各付半边）。公式不变，只把点数从「中位数」换成「实测」，实盘、回测、估算三套口径仍可比。
+
+复盘台「盈亏构成」卡的成本行可点开：逐笔列出开仓点差、平仓点差、成本与来源（实测 / 半实测 / 规格估算 / 未知），来源笔数与实测占比一并给在悬浮说明里。历史单和手工单没有程序记录，回落规格表并标明，绝不写成实测；算不出的标未知、绝不记 0。
+
+成本依旧另列、不参与加总（账本 profit 不含点差），模型决策链的点差视野不变。
+<!-- /notes -->
+
+### 为什么单独一份账本（币安式逐笔手续费）
+
+币安是订单簿撮合，成本叫 maker/taker 手续费，逐笔记录、直接扣进已实现盈亏；MT5 的黄金 CFD 是做市商报价，点差就是手续费，deal 里**没有** bid/ask，账本 `profit` 也不含它。所以要「逐笔真实」，只能在下单与平仓那一刻把报价记下来。
+
+- 新增 `live/spreads.py`：账户目录下 `spreads.jsonl`，按 ticket 记 `{kind, bid, ask, spread_pts, point}`，`load()` 建索引带 mtime+size 缓存（面板一轮请求里 stats / quality / reconcile 各调一次，不重复读盘）。同 (ticket, kind) 只记一次，纸面单、非法报价、负 ticket 一律不写。
+- 不放 `autotrade_log.jsonl`：那份流水 16.5MB / 20 万行，按 ticket 反查必须全量读；而且它是决策链复盘用的，混进成本行会污染所有按 kind 统计的工具。独立文件只有程序单，几百行。
+- `backtest/symbols.py::spread_cost_usd` 加可选 `points`：给了就用实测点数，不给行为与旧版逐字一致。实测与估算共用 `points × point × volume × contract ÷ quote_rate`，部分平仓仍只按 `volume_closed` 算一次。
+- 采点接在 `live/autotrade.py`：开仓成功处记 open（本轮报价，与 `send_open` 内部 tick 差几十毫秒）；`_book_close` 是三条平仓路径的唯一出口，close 半边记在那里，三条调用点都传 `bid/ask/symbol/login`。只测到一边标 `partial`，绝不拿别的交易的点差来填。
+- `live/cost.py::cost_summary(rows, login)` 逐笔优先实测、回落估算、算不出标 unknown，新增 `spread_source` / `measured_trades` / `partial_trades` / `estimated_trades` / `unknown_trades` / `measured_usd` / `estimated_usd`。`stats` / `quality` / `journal` / `scoring` / `reconcile` 全部透传 login，离线回看历史账户不会读到当前账户的点差账本。
+- 面板：`view-review.html` 成本行改成可点开，`review.js` 加 `renderCostBreakdown()`（数字与来源只信后端，前端不重算），`reconcile.css` 沿用既有 token / tabular-nums / 数字右对齐；`trade-quality.js` 的「无实测点差数据」文案改为区分「未知笔数」与「逐笔实测笔数」。无新增分片、无新增 include。
+
+**没动的边界**：成本另列不参与加总，硬减进 `profit` 凑不平是假账；`ignore_spread=True` 三件套与 `|p_up−0.5|≥0.06` 闸门不变；复盘台与券商账本的笔数口径分歧照旧只解释不修。
+
+**验收**：全量 1670 例绿（新增 `tests/test_spreads.py` 22 例：公式不变、去重、账户隔离、开平各半边、混合/估算/未知、部分平仓、费用带符号、三条平仓路径接线、下钻 API 与拼装页）、ruff passed、ui_lint exit=0、面板 JS 冒烟全绿。`--no-live` 面板实测 `/api/live?range=all` 返回 69 行逐笔明细，成本合计 −1.56 与旧版一致（口径没漂移）；playwright-core + msedge headless 切到复盘台点开成本行：`-1.56`、`规格估算`、69 行、首行 `0.0720 规格估算`、`tabular-nums`、无 pageerror。官方 `/api/app/quit` 退出，端口关闭。
+
 ## v1.5.44 — 2026-12-18
 
 <!-- notes -->

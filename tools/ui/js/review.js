@@ -457,9 +457,13 @@ function renderReconcile(r) {
   $('recLedgerTrades').textContent = led.trades != null ? `${led.trades} 笔` : '—';
   setVal('recLedgerNet', led.net);
   // 成本另列：账本 profit 不含点差，减进去凑不平反而是假账。
+  // 数字只信后端：实测优先、估算回落、算不出标 unknown，前端不重算。
   const c = cost.total_usd;
-  $('recCost').textContent = cost.spread_unknown ? '— · 缺实测规格'
-    : (c == null ? '—' : '-' + fmt(c));
+  $('recCost').textContent = c == null ? '—' : '-' + fmt(c);
+  $('recCostSource').textContent = costSourceLabel(cost);
+  $('recCostSource').title = costSourceDetail(cost);
+  renderCostBreakdown(cost);
+
   $('recProgram').textContent = prog.closed != null
     ? `${prog.closed} 笔 · ${money(prog.pnl)}` : '—';
   $('recGap').textContent = gap.trades != null
@@ -475,6 +479,49 @@ function renderReconcile(r) {
       <td>${esc(x.origin)}</td>
       <td class="mono ${signClass(x.profit)}">${money(x.profit)}</td>
     </tr>`).join('') : '<tr><td colspan="4" class="empty">无平仓记录</td></tr>';
+}
+
+/* ==================== 成本下钻（币安式逐笔手续费） ====================
+   一行总数回答「付了多少」，逐笔表回答「哪几笔是实测、哪几笔是估的」。
+   来源只由后端 cost.spread_source / *_trades 给，前端只做文案映射，
+   不重算成本、不另立口径。 */
+const COST_SRC_CN = { measured: '实测', partial: '半实测', estimated: '规格估算', unknown: '未知' };
+
+function costSourceLabel(cost) {
+  const n = cost.measured_trades || 0, p = cost.partial_trades || 0;
+  const e = cost.estimated_trades || 0, u = cost.unknown_trades || 0;
+  if (!n && !p && !e && !u) return '—';
+  if (n + p && !e && !u) return '实测 ' + (n + p) + ' 笔';
+  if (!n && !p) return u ? '含未知 ' + u + ' 笔' : '规格估算';
+  return '实测+估算';
+}
+
+function costSourceDetail(cost) {
+  return `开/平仓逐笔实测 ${cost.measured_trades || 0} 笔、半实测 ${cost.partial_trades || 0} 笔、`
+    + `规格估算 ${cost.estimated_trades || 0} 笔、未知 ${cost.unknown_trades || 0} 笔；`
+    + `实测部分 ${fmt(cost.measured_usd)} USD，估算部分 ${fmt(cost.estimated_usd)} USD`;
+}
+
+function renderCostBreakdown(cost) {
+  const rows = cost.breakdown || [];
+  const e = cost.estimated_trades || 0, u = cost.unknown_trades || 0;
+  $('recCostNote').textContent = '逐笔点差 = 开仓与平仓 bid−ask 的均值；成本仍走规格公式，只换点数。'
+    + `最近 ${rows.length} 笔 · 规格估算 ${e} 笔`
+    + (u ? ` · 未知 ${u} 笔（没数据不等于没成本，绝不记 0）` : '');
+  $('recCostRows').innerHTML = rows.length ? rows.map(x => `
+    <tr>
+      <td class="mono">${ts2str(x.exit_time)}</td>
+      <td>${esc(x.symbol)}</td>
+      <td class="mono">${x.open_pts == null ? '—' : fmt(x.open_pts, 0)}</td>
+      <td class="mono">${x.close_pts == null ? '—' : fmt(x.close_pts, 0)}</td>
+      <td class="mono">${x.usd == null ? '—' : fmt(x.usd, 4)}</td>
+      <td>${esc(COST_SRC_CN[x.source] || x.source || '—')}</td>
+    </tr>`).join('') : '<tr><td colspan="6" class="empty">无平仓记录</td></tr>';
+}
+
+function openCostBreakdown() {
+  const box = $('recCostDetail');
+  if (box) box.classList.toggle('hidden');
 }
 
 /* 收益率徽标下钻：点 +17.7% 要能回答「钱由哪几笔来」。
